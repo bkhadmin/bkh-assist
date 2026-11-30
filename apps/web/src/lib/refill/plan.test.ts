@@ -1,0 +1,100 @@
+// Run: node --test --experimental-strip-types apps/web/src/lib/refill/plan.test.ts
+// The code under test is shared with the agent: packages/shared/src/refill.ts (that package has no test setup).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  RefillRequestSchema, clinicDaysFrom, daysShort, proposeDates, refillProblems, splitQty, suggestPerDay, weekdayOf,
+} from "../../../../../packages/shared/src/refill.ts";
+
+const [START, END] = ["2026-11-27", "2027-01-26"]; // Friday, and a Tuesday 60 days later
+const TUE = [2];
+
+test("the agreed example: 120 tablets, 2 a day, 2 rounds, Tuesday clinic", () => {
+  assert.equal(weekdayOf(START), 5);
+  const dates = proposeDates(START, END, 2, { holidays: ["2026-12-27"], clinicDays: TUE });
+  assert.deepEqual(dates, [START, "2026-12-22"]);
+  assert.deepEqual(splitQty(120, 2, dates!), [50, 70]);
+  assert.equal(daysShort(120, 2, START, END), 0);
+});
+
+test("proposeDates: skips holidays to an earlier clinic day, moves later only when none is left, null without room", () => {
+  assert.deepEqual(proposeDates(START, END, 2, { holidays: ["2026-12-22"], clinicDays: TUE }), [START, "2026-12-15"]);
+  // target Wed 2 Dec; the only earlier Tuesday (1 Dec) is closed, so the next one
+  assert.deepEqual(proposeDates(START, "2026-12-09", 2, { holidays: ["2026-12-01"], clinicDays: TUE }), [START, "2026-12-08"]);
+  assert.equal(proposeDates(START, "2026-12-08", 5, { holidays: [], clinicDays: TUE }), null);
+  assert.equal(proposeDates(START, END, 2, { holidays: [], clinicDays: [] }), null);
+  for (const rounds of [2, 3, 4, 5]) {
+    const d = proposeDates(START, END, rounds, { holidays: [], clinicDays: TUE })!;
+    assert.equal(d.length, rounds);
+    assert.ok(d.slice(1).every((x, i) => x > d[i] && x < END && weekdayOf(x) === 2), String(rounds));
+  }
+});
+
+test("splitQty: always sums to the total, rounds half tablets up, never goes below zero", () => {
+  const dates = proposeDates(START, END, 3, { holidays: [], clinicDays: TUE })!;
+  for (const [total, perDay] of [[120, 2], [31, 0.5], [90, 1.5], [10, 3]]) {
+    const q = splitQty(total, perDay, dates);
+    assert.equal(q.reduce((a, b) => a + b, 0), total);
+    assert.ok(q.every((x) => Number.isInteger(x) && x >= 0));
+  }
+  assert.deepEqual(splitQty(20, 0.1, ["2026-11-01", "2026-12-01"]), [3, 17]); // 0.1 × 30 is 3, not 4
+  assert.deepEqual(splitQty(20, 0.5, ["2026-11-01", "2026-11-12"]), [6, 14]); // 5.5 -> 6
+  assert.equal(daysShort(100, 2, START, END), 10);
+});
+
+test("refillProblems: accepts a good plan and names what is wrong", () => {
+  const item = { name: "ยา A", total: 120, perDay: 2, qty: [50, 70] };
+  const plan = { start: START, end: END, dates: [START, "2026-12-22"], holidays: ["2026-12-31"], holidaysUntil: "2027-12-31", items: [item] };
+  assert.deepEqual(refillProblems(plan), []);
+  const says = (patch: object, re: RegExp) => assert.match(refillProblems({ ...plan, ...patch }).join("\n"), re);
+  says({ dates: [START] }, /2–5 งวด/);
+  says({ dates: [START, ""] }, /ไม่ถูกต้อง/);
+  says({ dates: ["2026-11-28", "2026-12-22"] }, /งวดที่ 1/);
+  says({ dates: [START, START] }, /เรียง/);
+  says({ dates: [START, END] }, /ก่อนวันนัดพบแพทย์/);
+  says({ dates: [START, "2026-12-31"] }, /งวดที่ 2 ตรงกับวันหยุด/);
+  says({ holidaysUntil: "2026-12-21" }, /ยังไม่ได้กรอกวันหยุด/);
+  says({ holidaysUntil: null }, /ยังไม่ได้กรอกวันหยุด/);
+  says({ items: [] }, /ยังไม่ได้เลือกยา/);
+  says({ items: [{ ...item, perDay: 0 }] }, /ต่อวัน/);
+  says({ items: [{ ...item, qty: [120, 0] }] }, /อย่างน้อย 1/);
+  says({ items: [{ ...item, qty: [60, 70] }] }, /เท่ากับ 120/);
+  says({ items: [{ ...item, qty: [49, 71] }] }, /ไม่พอถึงงวดที่ 2/);
+  // tablets left from an earlier, bigger round count for the next one
+  const three = { dates: [START, "2026-12-08", "2026-12-22"], items: [{ ...item, qty: [40, 10, 70] }] };
+  assert.deepEqual(refillProblems({ ...plan, ...three }), []);
+});
+
+test("suggestPerDay: only fixed daily tablets/capsules, and only when the code and the label agree", () => {
+  const s = (usage: string, dose: number | null = null, frequency: string | null = null, units = "เม็ด") =>
+    suggestPerDay({ units, usage, dose, frequency });
+  assert.equal(s("รับประทาน ครั้งละ     1     เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น", 1, "BID"), 2);
+  assert.equal(s("ครั้งละ ครึ่ง เม็ด วันละ 1 ครั้ง"), 0.5);
+  assert.equal(s("ครั้งละ 1/2 เม็ด วันละ 2 ครั้ง"), 1);
+  assert.equal(s("ครั้งละ ครึ่งเม็ด วันละ 1 ครั้ง", 1, "OD"), null); // seen in live data: code 1, label 0.5
+  assert.equal(s("ใช้ตามแพทย์สั่ง", 2, "TID"), 6);
+  assert.equal(s("ใช้ตามแพทย์สั่ง", 1, "MWF"), null); // three days a week, but 1 a day in opi_frequency_code
+  assert.equal(s("ครั้งละ 1 เม็ด วันละ 3 ครั้ง เวลาปวด", 1, "TID"), null);
+  assert.equal(s("ครั้งละ 1 เม็ด วันเว้นวัน", 1, "OD"), null);
+  assert.equal(s("ครั้งละ 1 เม็ดครึ่ง วันละ 1 ครั้ง"), null);
+  assert.equal(s("เช้า 1 เม็ด เย็น 2 เม็ด", 1, "BID"), null); // 3 a day, the code alone would say 2
+  assert.equal(s("ครั้งละ 1 เม็ด เช้า-เย็น", 1, "BID"), 2);
+  assert.equal(s("ครั้งละ 1 เม็ด วันละ 3 ครั้ง", 1, "BID"), null);
+  assert.equal(s("ใช้ตามแพทย์สั่ง", 1, "BID", "TAB"), 2);
+  assert.equal(s("ครั้งละ 1 ช้อนชา วันละ 3 ครั้ง", 1, "TID", "ขวด"), null);
+});
+
+test("clinicDaysFrom: the doctor's own days when known, else the clinic's; always the booked weekday", () => {
+  const rows = [{ weekday: 1, total: 300, byDoctor: 2 }, { weekday: 2, total: 500, byDoctor: 40 }, { weekday: 4, total: 20, byDoctor: 0 }];
+  assert.deepEqual(clinicDaysFrom(rows, "2027-01-26"), [2]);
+  assert.deepEqual(clinicDaysFrom(rows.map((r) => ({ ...r, byDoctor: 1 })), "2027-01-26"), [1, 2]);
+  assert.deepEqual(clinicDaysFrom([], "2027-01-28"), [4]);
+});
+
+test("RefillRequestSchema: rejects a bad date, a fraction of a tablet and an unknown action", () => {
+  const ok = { action: "create", machine: "PC", hn: "1", vn: "2", staff: "x", appointmentId: 3, dates: [START, "2026-12-22"], items: [{ id: "g", perDay: 2, qty: [50, 70] }] };
+  assert.ok(RefillRequestSchema.safeParse(ok).success);
+  assert.ok(!RefillRequestSchema.safeParse({ ...ok, dates: [START, "2026-02-30"] }).success);
+  assert.ok(!RefillRequestSchema.safeParse({ ...ok, items: [{ id: "g", perDay: 2, qty: [50.5, 69.5] }] }).success);
+  assert.ok(!RefillRequestSchema.safeParse({ ...ok, action: "write" }).success);
+});

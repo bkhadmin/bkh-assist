@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { RduHit } from "@bkh/shared";
-import type { AlertOpportunity, LabView, Panel } from "../shared/alert-state";
+import type { AlertOpportunity, LabView, Panel, RefillCommand, RefillResult } from "../shared/alert-state";
 import { daysAgo, thaiDate } from "./dates";
 import { baht, priceSum } from "./money";
+import { Refill } from "./refill";
 import "./lab.css";
 
 declare global {
   interface Window {
-    bkhLab: { onView(cb: (v: LabView) => void): void; close(): void; ack(): void; setServicePoint(code: string): void; setServerUrl(url: string): void; };
+    bkhLab: { onView(cb: (v: LabView) => void): void; close(): void; ack(): void; setServicePoint(code: string): void; setServerUrl(url: string): void; refill(cmd: RefillCommand | null): Promise<RefillResult>; };
   }
 }
 
@@ -384,6 +385,7 @@ const PANELS: Record<Exclude<LabView["panel"], "warn">, { title: string; foot: s
   settings: { title: "ตั้งค่าจุดบริการ", foot: "ที่อยู่ server ทดสอบก่อนบันทึก · เลือก module ที่เครื่องนี้ใช้ตรวจการบันทึก (รายการจาก module ที่ admin เปิดไว้)" },
   authen: { title: "ปิดสิทธิ · สปสช.", foot: "ดูจาก visit ล่าสุดของคนไข้ (การปิดสิทธิใน HOSxP: nhso_confirm_privilege)" },
   opps: { title: "PPFS · บริการ PP ที่ให้ได้", foot: "รายการที่เข้าเกณฑ์อยู่ด้านบน (สีเขียว) รายการอื่นที่ตั้งไว้แสดงเป็นสีจาง · ประเมินจาก visit ล่าสุด ตามรายการที่ admin เปิดไว้ใน module ของเครื่องนี้" },
+  refill: { title: "Refill · แบ่งจ่ายยาเป็นงวด", foot: "วันนัดเลี่ยงวันหยุดใน HOSxP และใช้วันออกคลินิกจากประวัตินัด 180 วัน · งวดสุดท้ายได้ยาที่เหลือทั้งหมด · ระบบไม่แก้ข้อมูลใน HOSxP" },
   ppb: { title: "PPB · ผลงานพื้นฐานที่ยังไม่ได้บันทึกปีงบนี้", foot: "บริการพื้นฐานที่ต้องบันทึกปีละครั้ง (นับเป็นผลงาน PPB) · ประเมินจากปีงบประมาณปัจจุบัน" },
 };
 
@@ -420,6 +422,8 @@ function Lab() {
           <Save save={v.save} />
         ) : v.panel === "rdu" ? (
           <Rdu rdu={v.rdu} />
+        ) : v.panel === "refill" ? (
+          <Refill key={v.hn} />
         ) : v.panel === "authen" ? (
           <Authen authen={v.authen} />
         ) : v.panel === "settings" ? (

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { LabView } from "../shared/alert-state";
+import type { LabView, RefillCommand, RefillResult } from "../shared/alert-state";
 
 // The first view can arrive before React has subscribed (it renders asynchronously): keep the latest one.
 let last: LabView | null = null;
@@ -28,6 +28,10 @@ contextBridge.exposeInMainWorld("bkhLab", {
   /** settings panel: test this server address and keep it when it answers */
   setServerUrl(url: string) {
     ipcRenderer.send("lab:server-url", url);
+  },
+  /** refill panel: load the open visit (null) or run an action on it */
+  refill(cmd: RefillCommand | null): Promise<RefillResult> {
+    return ipcRenderer.invoke("lab:refill", cmd);
   },
   /** RLU dropdown: its content height (CSS px), so the window fits it */
 });

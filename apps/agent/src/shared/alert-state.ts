@@ -1,4 +1,4 @@
-import type { AgentAuthenResponse, Opportunity, RduHit, RluItem } from "@bkh/shared";
+import type { AgentAuthenResponse, Opportunity, RduHit, RefillContext, RefillRequest, RluItem } from "@bkh/shared";
 
 /** A missing / should-have field of a save check. Never contains names/CID. */
 export type AlertItem = { label: string; severity: "error" | "warning" };
@@ -20,7 +20,7 @@ export type AlertState =
 export type SaveCheck = AlertState & { at: string; name: string | null };
 
 /** Which panel of the lab window is open; "rlu" is a dropdown anchored under its top bar badge; "warn" is the warning popup. */
-export type Panel = "save" | "rlu" | "rdu" | "opps" | "ppb" | "ofc" | "authen" | "settings" | "warn";
+export type Panel = "save" | "rlu" | "rdu" | "opps" | "ppb" | "ofc" | "authen" | "settings" | "refill" | "warn";
 /** A warning popup (any module). Lines starting with "•" are an item's headline, the others its muted detail. */
 export type Warning = { title: string; hn: string | null; lines: string[] };
 /** The settings panel ("ตั้งค่าจุดบริการ"): the modules an admin switched on, and the one this machine uses. */
@@ -35,6 +35,8 @@ export type TopbarStatus = {
   panel: Panel | null;
   /** a newer agent version has been downloaded and can be installed (null = up to date) */
   update: string | null;
+  /** this machine has the pharmacy module: show the "Refill" button */
+  refill: boolean;
   /** HOSxP runs as Administrator but this agent does not: its saves cannot be seen (red warning badge) */
   blind: boolean;
   /** latest save check (of the saved patient, who may have left the screen): red blinking badge when data is missing; null = none */
@@ -49,6 +51,10 @@ export type TopbarStatus = {
   /** items: matched by the latest visit; all: every item switched on for this machine (the PPFS panel lists the rest dimmed) */
   opps: { state: "loading" } | { state: "error" } | { state: "ok"; items: AlertOpportunity[]; all?: AlertOpportunity[] };
 };
+/** Refill panel -> main: a server action; main adds the machine and the HN on screen. null = (re)load. */
+type WithoutWho<T> = T extends unknown ? Omit<T, "machine" | "hn"> : never;
+export type RefillCommand = WithoutWho<RefillRequest>;
+export type RefillResult = { ok: true; context: RefillContext } | { ok: false; messages: string[] };
 /** top bar renderer -> main */
 export type TopbarCommand = { type: "collapse" } | { type: "expand" } | { type: "panel"; panel: Panel | null } | { type: "update" };
 /** What the panel window shows. Sent main -> lab renderer. */

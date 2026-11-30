@@ -9,14 +9,14 @@
 import { app, Menu, Tray } from "electron";
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RduHit } from "@bkh/shared";
+import { REFILL_MODULE, type RduHit, type RefillContext } from "@bkh/shared";
 import type { AlertState, LabView, Panel, SaveCheck, ServerSetting, ServicePoint, TopbarStatus, Warning } from "../shared/alert-state";
 import { Checker, type CheckOutcome } from "./checker";
 import { loadConfig, normalizeServerUrl, saveServerUrl, type AgentConfig } from "./config";
 import { ModuleConfig, REFRESH_MS } from "./module-config";
 import { isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
 import { watchLabTicks } from "./lab-tick";
-import { fetchAuthen, fetchOpportunities, fetchRdu, fetchRlu, servicePoint, testServer } from "./lab";
+import { fetchAuthen, fetchOpportunities, fetchRdu, fetchRlu, refill, servicePoint, testServer } from "./lab";
 import { LabWindow } from "./lab-window";
 import { TopbarWindow } from "./topbar-window";
 import { trayIcon } from "./tray-icon";
@@ -140,10 +140,22 @@ async function runDemo(cfg: AgentConfig) {
       ],
     };
     const pendingHit = { code: "RDU.NSAID_DUP", label: "ใช้ยา NSAIDs ซ้ำซ้อน", criteria: "ไม่ควรได้ยา NSAIDs ตั้งแต่ 2 ชนิดพร้อมกัน (เป้าหมาย ≤ 5%)", drugs: [{ name: "Ibuprofen", strength: "400 mg", qty: 20, units: "เม็ด", howto: null, pending: false }, { name: "Diclofenac", strength: "25 mg", qty: null, units: null, howto: null, pending: true }], dx: [] };
-    bar.update({ hn: DEMO_HN, panel: null, update: "0.2.0", blind: false, save, authen: noAuthen, rlu, rdu, opps });
+    bar.update({ hn: DEMO_HN, panel: null, update: "0.2.0", refill: true, blind: false, save, authen: noAuthen, rlu, rdu, opps });
     await new Promise((r) => setTimeout(r, 900));
     writeFileSync(join(SHOT_DIR, "0-topbar.png"), (await bar.capture()).toPNG());
-    const lab = new LabWindow(() => {});
+    const refillDemo: RefillContext = {
+      hn: DEMO_HN, vn: "691127000000", staff: "demo", start: "2026-11-27", holidays: ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-12", "2026-12-13", "2026-12-19", "2026-12-20", "2026-12-26", "2026-12-27", "2026-12-31", "2027-01-01"], holidaysUntil: "2027-12-31",
+      appointments: [{ id: 1, date: "2027-01-26", time: "08:00", clinic: "โรคเบาหวาน", clinicDays: [2] }],
+      items: [
+        { id: "a", name: "METFORMIN TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น", qty: 120, perDay: 2 },
+        { id: "b", name: "SIMVASTATIN TAB 20 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ก่อนนอน", qty: 60, perDay: 1 },
+        { id: "c", name: "PARACETAMOL TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ทุก 4-6 ชั่วโมง เวลาปวด", qty: 20, perDay: null },
+      ],
+      canSave: false,
+      plan: null,
+    };
+    let refillAnswer = refillDemo;
+    const lab = new LabWindow(() => {}, undefined, undefined, undefined, async () => ({ ok: true, context: refillAnswer }));
     lab.open({ hn: DEMO_HN, panel: "rlu", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen, demoExpand: "CREATININE" }, { offscreen: true });
     await new Promise((r) => setTimeout(r, 700));
     writeFileSync(join(SHOT_DIR, "0-rlu.png"), (await lab.capture()).toPNG());
@@ -169,6 +181,18 @@ async function runDemo(cfg: AgentConfig) {
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-rdu.png"), (await lab.capture()).toPNG());
     lab.close();
+    await new Promise((r) => setTimeout(r, 300));
+    const refillView: LabView = { hn: DEMO_HN, panel: "refill", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen };
+    lab.open(refillView, { offscreen: true });
+    await new Promise((r) => setTimeout(r, 900));
+    writeFileSync(join(SHOT_DIR, "0-refill.png"), (await lab.capture("document.querySelectorAll('.refill-pick input').forEach((x, i) => i < 2 && x.click())")).toPNG());
+    lab.close();
+    await new Promise((r) => setTimeout(r, 300));
+    refillAnswer = { ...refillDemo, plan: { id: 1, status: "draft", start: "2026-11-27", end: "2027-01-26", dates: ["2026-11-27", "2026-12-22"], createdBy: "demo", items: refillDemo.items.slice(0, 2).map((i, k) => ({ id: i.id, name: i.name, units: i.units, usage: i.usage, total: i.qty, perDay: i.perDay!, qty: [[50, 70], [25, 35]][k] })) } };
+    lab.open(refillView, { offscreen: true });
+    await new Promise((r) => setTimeout(r, 900));
+    writeFileSync(join(SHOT_DIR, "0-refill-plan.png"), (await lab.capture()).toPNG());
+    lab.close();
     showWarning({ title: "แจ้งเตือน", hn: DEMO_HN, lines: rduLines([pendingHit]) }, { offscreen: true });
     await new Promise((r) => setTimeout(r, 700));
     writeFileSync(join(SHOT_DIR, "0-warn.png"), (await warnWin!.capture()).toPNG());
@@ -190,7 +214,7 @@ app.whenReady().then(async () => {
   // Sticky top bar (replaces the tray icon): shows the HN HOSxP displays right now.
   // On a new HN it also fetches that patient's RLU items and "จัดเก็บ" opportunities (once per HN, again after a save of that patient).
   // Their buttons open a separate window: centred, or for RLU a dropdown under its badge.
-  let bar: TopbarStatus = { hn: null, panel: null, update: null, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } };
+  let bar: TopbarStatus = { hn: null, panel: null, update: null, refill: false, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } };
   let settings: ServicePoint = { state: "loading" };
   let server: ServerSetting = { url: cfg.serverUrl, state: "idle" };
   const view = () => ({ hn: bar.hn, panel: bar.panel!, save: bar.save, settings, server, version: app.getVersion(), rlu: bar.rlu, rdu: bar.rdu, opps: bar.opps, authen: bar.authen });
@@ -270,6 +294,13 @@ app.whenReady().then(async () => {
       lab.close();
     },
     (url) => void changeServer(url),
+    async (cmd) => {
+      // the HN on screen now, not one the panel kept; the server also checks the visit open on this PC
+      if (!bar.hn) return { ok: false, messages: ["ไม่มีคนไข้แสดงอยู่ใน HOSxP"] };
+      const r = await refill(cfg, bar.hn, cmd);
+      if (cmd) log(`refill ${cmd.action} ${r.ok ? "ok" : "refused"}`);
+      return r;
+    },
   );
   const topbar = new TopbarWindow({
     onPanel: (panel) => {
@@ -343,6 +374,8 @@ app.whenReady().then(async () => {
       warned.clear();
       if (hn) loadPatient(hn);
     }
+    const hasRefill = modules.list().some((m) => m.code === REFILL_MODULE); // follows the admin page and the gear
+    if (hasRefill !== bar.refill) setBar({ refill: hasRefill });
     void checkDrug();
   }, HN_POLL_MS);
 

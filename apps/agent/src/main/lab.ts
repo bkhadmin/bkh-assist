@@ -1,5 +1,6 @@
 /** Lab lookups for the top bar (through the server; the agent never talks to HIS directly). */
-import { AGENT_KEY_HEADER, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
+import { AGENT_KEY_HEADER, ApiErrorSchema, RefillContextSchema, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
+import type { RefillCommand, RefillResult } from "../shared/alert-state";
 import type { AgentConfig } from "./config";
 
 /** RLU items of a patient (every active item, admin order, with its last 3 results); null when the server cannot answer. */
@@ -56,6 +57,31 @@ export async function fetchAuthen(cfg: AgentConfig, hn: string): Promise<Omit<Ag
     return rest;
   } catch {
     return null;
+  }
+}
+
+/** Refill panel: load the visit open on this PC (cmd null) or run an action on it. Messages are shown as is. */
+export async function refill(cfg: AgentConfig, hn: string, cmd: RefillCommand | null): Promise<RefillResult> {
+  const url = `${cfg.serverUrl}/api/agent/refill`;
+  const headers = { [AGENT_KEY_HEADER]: cfg.agentKey, "content-type": "application/json" };
+  const signal = AbortSignal.timeout(15_000);
+  try {
+    const res = cmd
+      ? await fetch(url, { method: "POST", headers, signal, body: JSON.stringify({ ...cmd, hn, machine: cfg.machine }) })
+      : await fetch(`${url}?hn=${encodeURIComponent(hn)}&machine=${encodeURIComponent(cfg.machine)}`, { headers, signal });
+    const json: unknown = await res.json();
+    if (res.ok) {
+      const parsed = RefillContextSchema.safeParse(json);
+      if (parsed.success) return { ok: true, context: parsed.data };
+    } else {
+      const parsed = ApiErrorSchema.safeParse(json);
+      const messages = parsed.success ? (parsed.data.issues ?? []).map((i) => i.message) : [];
+      if (messages.length) return { ok: false, messages };
+    }
+    return { ok: false, messages: [`server ตอบกลับผิดพลาด (${res.status})`] };
+  } catch {
+    // after an action we cannot know whether the server did it
+    return { ok: false, messages: ["เชื่อมต่อ server ไม่ได้", ...(cmd ? ["กดโหลดข้อมูลใหม่ก่อน เพื่อดูว่าบันทึกไปแล้วหรือยัง"] : [])] };
   }
 }
 
