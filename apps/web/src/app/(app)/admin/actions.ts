@@ -364,3 +364,21 @@ export async function setRduActive(code: string, isActive: boolean): Promise<Act
   revalidatePath("/admin/rdu");
   return { ok: true };
 }
+
+const RefillSettingsInput = z.object({
+  notifyDays: z.number("ใส่จำนวนวัน").int("ใส่จำนวนวันเป็นเลขเต็ม").min(0, "ใส่ได้ 0–60 วัน").max(60, "ใส่ได้ 0–60 วัน"),
+});
+
+/** How many days ahead a refill appears in the pharmacy's due list (agent). */
+export async function saveRefillSettings(input: z.input<typeof RefillSettingsInput>): Promise<ActionResult> {
+  await requireAdmin();
+  const p = RefillSettingsInput.safeParse(input);
+  if (!p.success) return fail(p.error.issues[0].message);
+  await assistExecute(
+    `INSERT INTO refill_settings (id, notify_days) VALUES (true, $1)
+     ON CONFLICT (id) DO UPDATE SET notify_days = EXCLUDED.notify_days, updated_at = now()`,
+    [p.data.notifyDays],
+  );
+  revalidatePath("/admin/refill");
+  return { ok: true };
+}

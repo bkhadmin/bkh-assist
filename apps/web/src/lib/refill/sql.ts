@@ -17,7 +17,7 @@ export const OPEN_VISIT = `SELECT l.vn, l.lock_staff AS staff, o.vstdate AS star
  * row (opi_dispense, same hos_guid) wins over the usage code's defaults. EXPLAIN: ref opitemrece.vn, the rest by key.
  */
 export const DRUG_LINES = `SELECT o.hos_guid AS id, o.icode, o.qty, d.qty AS dispenseQty, i.name, i.strength, i.units,
-    o.drugusage AS usageCode, o.sp_use AS spUse,
+    o.drugusage AS usageCode, o.sp_use AS spUse, o.doctor,
     CONCAT_WS(' ', COALESCE(NULLIF(d.usage_line1, ''), u.name1), COALESCE(NULLIF(d.usage_line2, ''), u.name2),
       COALESCE(NULLIF(d.usage_line3, ''), u.name3)) AS howto,
     IF(d.dose > 0 AND d.frequency_code <> '', d.dose, u.opi_dose) AS dose,
@@ -28,6 +28,10 @@ export const DRUG_LINES = `SELECT o.hos_guid AS id, o.icode, o.qty, d.qty AS dis
   LEFT JOIN opi_dispense d ON d.hos_guid = o.hos_guid
   WHERE o.vn = ? AND o.qty > 0
   ORDER BY o.item_no, o.icode`;
+
+/** Doctors of earlier order lines, by hos_guid. EXPLAIN: range on opitemrece's primary key (hos_guid), also with 100 ids. */
+export const ORDER_DOCTORS = (n: number) =>
+  `SELECT hos_guid AS id, doctor FROM opitemrece WHERE hos_guid IN (${Array(n).fill("?").join(", ")})`;
 
 /** Only the quantities of DRUG_LINES, read again on the master right before booking (a replica may be behind). */
 export const DRUG_QTY = `SELECT o.hos_guid AS id, o.qty, d.qty AS dispenseQty
@@ -47,6 +51,11 @@ export const CLINIC_DAYS = `SELECT DAYOFWEEK(nextdate) - 1 AS dow, COUNT(*) AS t
   WHERE clinic = ? AND nextdate BETWEEN ? - INTERVAL 180 DAY AND ? AND oapp_status_id <> 4
   GROUP BY dow`;
 
-/** HOSxP's holiday table includes every Saturday and Sunday. */
-export const HOLIDAYS = "SELECT holiday_date AS date FROM holiday WHERE holiday_date > ? AND holiday_date < ? ORDER BY holiday_date";
+/** HOSxP's holiday table includes every Saturday and Sunday. The last day counts: owed drugs may be picked up on it. */
+export const HOLIDAYS = "SELECT holiday_date AS date FROM holiday WHERE holiday_date > ? AND holiday_date <= ? ORDER BY holiday_date";
 export const HOLIDAYS_UNTIL = "SELECT MAX(holiday_date) AS date FROM holiday";
+
+/** The latest HOSxP login on a PC today: who calls a patient, as no visit is open then. EXPLAIN: ref onlineuser.computername (case-insensitive). */
+export const LAST_LOGIN = `SELECT kskloginname AS staff FROM onlineuser
+  WHERE computername = ? AND ksklogintime >= CURDATE() AND kskloginname <> ''
+  ORDER BY ksklogintime DESC LIMIT 1`;

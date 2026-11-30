@@ -9,14 +9,14 @@
 import { app, Menu, Tray } from "electron";
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { REFILL_MODULE, type RduHit, type RefillContext } from "@bkh/shared";
-import type { AlertState, LabView, Panel, SaveCheck, ServerSetting, ServicePoint, TopbarStatus, Warning } from "../shared/alert-state";
+import { REFILL_MODULE, type RduHit, type RefillContext, type RefillDue, type RefillList, type RefillNotice, type RefillPlan } from "@bkh/shared";
+import type { AlertState, LabView, Panel, RefillContactCommand, RefillListResult, SaveCheck, ServerSetting, ServicePoint, TopbarStatus, Warning } from "../shared/alert-state";
 import { Checker, type CheckOutcome } from "./checker";
 import { loadConfig, normalizeServerUrl, saveServerUrl, type AgentConfig } from "./config";
 import { ModuleConfig, REFRESH_MS } from "./module-config";
 import { isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
 import { watchLabTicks } from "./lab-tick";
-import { fetchAuthen, fetchOpportunities, fetchRdu, fetchRlu, refill, servicePoint, testServer } from "./lab";
+import { fetchAuthen, fetchOpportunities, fetchRdu, fetchRefillNotices, fetchRlu, refill, refillList, servicePoint, testServer } from "./lab";
 import { LabWindow } from "./lab-window";
 import { TopbarWindow } from "./topbar-window";
 import { trayIcon } from "./tray-icon";
@@ -26,6 +26,9 @@ import * as w from "./win32";
 
 const args = process.argv.slice(1);
 const HN_POLL_MS = 1000;
+const REFILL_LIST_MS = 10 * 60 * 1000;
+/** Modules whose staff must see refill notices (the server decides how much each one sees). */
+const REFILL_WATCH = [REFILL_MODULE, "Doctorcheck", "OPDVisitcheck"];
 const DEMO = args.includes("--demo");
 const SHOT_DIR = args.find((a) => a.startsWith("--shot-dir="))?.slice("--shot-dir=".length);
 
@@ -140,23 +143,49 @@ async function runDemo(cfg: AgentConfig) {
       ],
     };
     const pendingHit = { code: "RDU.NSAID_DUP", label: "ใช้ยา NSAIDs ซ้ำซ้อน", criteria: "ไม่ควรได้ยา NSAIDs ตั้งแต่ 2 ชนิดพร้อมกัน (เป้าหมาย ≤ 5%)", drugs: [{ name: "Ibuprofen", strength: "400 mg", qty: 20, units: "เม็ด", howto: null, pending: false }, { name: "Diclofenac", strength: "25 mg", qty: null, units: null, howto: null, pending: true }], dx: [] };
-    bar.update({ hn: DEMO_HN, panel: null, update: "0.2.0", refill: true, blind: false, save, authen: noAuthen, rlu, rdu, opps });
-    await new Promise((r) => setTimeout(r, 900));
-    writeFileSync(join(SHOT_DIR, "0-topbar.png"), (await bar.capture()).toPNG());
+    const notices: RefillNotice[] = [
+      { planId: 1, status: "booked", round: 2, rounds: 3, due: "2026-12-22", owed: false, start: "2026-11-27", end: "2027-01-26", items: [{ name: "METFORMIN TAB 500 mg.", units: "เม็ด", left: 70 }, { name: "SIMVASTATIN TAB 20 mg.", units: "เม็ด", left: 35 }] },
+      { planId: 2, status: "verified", round: 2, rounds: 2, due: "2026-12-29", owed: false, start: "2026-11-30", end: "2027-01-28", items: [{ name: "AMLODIPINE TAB 5 mg.", units: "เม็ด", left: 30 }] },
+    ];
+    const barDemo: TopbarStatus = { hn: DEMO_HN, panel: null, update: "0.2.0", refill: true, refillWatch: true, notices: { state: "ok", level: "pharmacy", notices: [] }, refillList: { state: "ok", count: 0, urgent: false }, blind: false, save, authen: noAuthen, rlu, rdu, opps };
+    const bars: Record<string, Partial<TopbarStatus>> = {
+      "0-topbar": {},
+      "0-topbar-pharmacy": { notices: { state: "ok", level: "pharmacy", notices }, refillList: { state: "ok", count: 6, urgent: true } },
+      "0-topbar-doctor": { refill: false, notices: { state: "ok", level: "doctor", notices } },
+      "0-topbar-basic": { refill: false, notices: { state: "ok", level: "basic", notices: notices.slice(0, 1) } },
+      "0-topbar-unknown": { notices: { state: "error" }, refillList: { state: "error" } },
+      "0-topbar-no-patient": { hn: null, save: null, authen: { state: "loading" }, notices: { state: "loading" }, refillList: { state: "ok", count: 6, urgent: true } },
+    };
+    for (const [name, patch] of Object.entries(bars)) {
+      bar.update({ ...barDemo, ...patch });
+      await new Promise((r) => setTimeout(r, 1200)); // two whole blinks: the lights are on
+      writeFileSync(join(SHOT_DIR, `${name}.png`), (await bar.capture()).toPNG());
+    }
     const refillDemo: RefillContext = {
       hn: DEMO_HN, vn: "691127000000", staff: "demo", start: "2026-11-27", holidays: ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-12", "2026-12-13", "2026-12-19", "2026-12-20", "2026-12-26", "2026-12-27", "2026-12-31", "2027-01-01"], holidaysUntil: "2027-12-31",
       appointments: [{ id: 1, date: "2027-01-26", time: "08:00", clinic: "โรคเบาหวาน", clinicDays: [2] }],
       items: [
-        { id: "a", name: "METFORMIN TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น", qty: 120, perDay: 2 },
-        { id: "b", name: "SIMVASTATIN TAB 20 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ก่อนนอน", qty: 60, perDay: 1 },
-        { id: "c", name: "PARACETAMOL TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ทุก 4-6 ชั่วโมง เวลาปวด", qty: 20, perDay: null },
+        { id: "a", name: "METFORMIN TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น", qty: 120, perDay: 2, inPlan: false },
+        { id: "b", name: "SIMVASTATIN TAB 20 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ก่อนนอน", qty: 60, perDay: 1, inPlan: false },
+        { id: "c", name: "PARACETAMOL TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ทุก 4-6 ชั่วโมง เวลาปวด", qty: 20, perDay: null, inPlan: false },
       ],
       canSave: false,
       bookingDb: null,
       plan: null,
+      due: [],
+    };
+    const listDemo: RefillList = {
+      today: "2026-12-22",
+      notifyDays: 7,
+      rows: [
+        { ...notices[0], planId: 11, hn: "0001235", due: "2026-12-18", owed: true, items: notices[0].items.slice(1), lastContact: { at: "2026-12-21 10:20", result: "no_answer", note: "", by: "demo" } },
+        { ...notices[0], planId: 12, hn: DEMO_HN, lastContact: null },
+        { ...notices[0], planId: 13, hn: "0001236", due: "2026-12-29", round: 3, lastContact: { at: "2026-12-22 09:05", result: "other", note: "ญาติรับสาย จะแจ้งคนไข้ให้มารับยาตามนัด", by: "demo" } },
+        { ...notices[1], planId: 14, hn: "0001237", lastContact: null },
+      ],
     };
     let refillAnswer = refillDemo;
-    const lab = new LabWindow(() => {}, undefined, undefined, undefined, async () => ({ ok: true, context: refillAnswer }));
+    const lab = new LabWindow(() => {}, undefined, undefined, undefined, async () => ({ ok: true, context: refillAnswer }), async () => ({ ok: true, list: listDemo }));
     lab.open({ hn: DEMO_HN, panel: "rlu", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen, demoExpand: "CREATININE" }, { offscreen: true });
     await new Promise((r) => setTimeout(r, 700));
     writeFileSync(join(SHOT_DIR, "0-rlu.png"), (await lab.capture()).toPNG());
@@ -184,16 +213,54 @@ async function runDemo(cfg: AgentConfig) {
     lab.close();
     await new Promise((r) => setTimeout(r, 300));
     const refillView: LabView = { hn: DEMO_HN, panel: "refill", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen };
-    lab.open(refillView, { offscreen: true });
-    await new Promise((r) => setTimeout(r, 900));
-    writeFileSync(join(SHOT_DIR, "0-refill.png"), (await lab.capture("document.querySelectorAll('.refill-pick input').forEach((x, i) => i < 2 && x.click())")).toPNG());
-    lab.close();
-    await new Promise((r) => setTimeout(r, 300));
-    refillAnswer = { ...refillDemo, bookingDb: "hosxp_train", plan: { id: 1, status: "verified", bookedDb: null, start: "2026-11-27", end: "2027-01-26", dates: ["2026-11-27", "2026-12-22"], createdBy: "demo", items: refillDemo.items.slice(0, 2).map((i, k) => ({ id: i.id, name: i.name, units: i.units, usage: i.usage, total: i.qty, perDay: i.perDay!, qty: [[50, 70], [25, 35]][k] })) } };
-    lab.open(refillView, { offscreen: true });
-    await new Promise((r) => setTimeout(r, 900));
-    writeFileSync(join(SHOT_DIR, "0-refill-plan.png"), (await lab.capture("[...document.querySelectorAll('.refill .actions .primary')].at(-1).click()")).toPNG());
-    lab.close();
+    const panelShot = async (name: string, view: LabView, before?: string) => {
+      lab.open(view, { offscreen: true });
+      await new Promise((r) => setTimeout(r, 900));
+      writeFileSync(join(SHOT_DIR, `${name}.png`), (await lab.capture(before)).toPNG());
+      lab.close();
+      await new Promise((r) => setTimeout(r, 300));
+    };
+    await panelShot("0-refill", refillView, "document.querySelectorAll('.refill-pick input').forEach((x, i) => i < 2 && x.click())");
+    const plan: RefillPlan = { id: 1, status: "verified", bookedDb: null, start: "2026-11-27", end: "2027-01-26", dates: ["2026-11-27", "2026-12-22"], createdBy: "demo", items: refillDemo.items.slice(0, 2).map((i, k) => ({ id: i.id, name: i.name, units: i.units, usage: i.usage, total: i.qty, perDay: i.perDay!, qty: [[50, 70], [25, 35]][k] })) };
+    refillAnswer = { ...refillDemo, bookingDb: "hosxp_train", plan };
+    await panelShot("0-refill-plan", refillView, "[...document.querySelectorAll('.refill .actions .primary')].at(-1).click()");
+
+    // 5 rounds, long names, one drug already in another plan and one ordered twice
+    const longName = "SACUBITRIL + VALSARTAN FILM-COATED TABLET 97 mg. + 103 mg. (ยาบัญชี จ(2) ต้องขออนุมัติก่อนใช้)";
+    const longItem = { ...refillDemo.items[0], id: "d", name: longName, usage: "รับประทาน ครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น รับประทานติดต่อกันทุกวันจนยาหมด ห้ามหยุดยาเอง" };
+    refillAnswer = { ...refillDemo, items: [{ ...refillDemo.items[0], inPlan: true }, longItem, { ...longItem, id: "e" }] };
+    await panelShot("0-refill-5", refillView, "document.querySelectorAll('.refill-rounds input')[3].click(); document.querySelectorAll('.refill-pick input')[1].click()");
+    await panelShot("0-refill-5-bottom", refillView, "document.querySelectorAll('.refill-rounds input')[3].click(); document.querySelectorAll('.refill-pick input')[1].click(); setTimeout(() => document.querySelector('.body').scrollTo(0, 9999), 50)");
+
+    // a refill day: not recorded yet (one label text changed), recorded with drugs owed, HOSxP changed after that
+    const otherUsage = "รับประทาน ครั้งละ 1 เม็ด หลังอาหารเย็น";
+    const due: RefillDue = {
+      plan: { ...plan, status: "booked", bookedDb: "hosxp_train", dates: ["2026-11-27", "2026-12-15", "2027-01-05"], items: plan.items.map((i, k) => ({ ...i, qty: [[36, 42, 42], [18, 21, 21]][k] })) },
+      round: 2, due: "2026-12-15", owed: false, saved: null,
+      items: plan.items.map(({ id, name, units, usage, total }, k) => ({ id, name, units, usage, total, given: [36, 18][k], suggested: [42, 21][k], ordered: [42, 21][k], recorded: null, usageNow: [null, otherUsage][k], problem: null, otherDoctor: false })),
+    };
+    const owedItems = due.items.map((i, k) => ({ ...i, ordered: [42, 10][k], recorded: [42, 10][k] }));
+    const dueDay: RefillContext = { ...refillDemo, start: "2026-12-15", appointments: [], bookingDb: "hosxp_train", items: refillDemo.items.map((i, k) => ({ ...i, inPlan: k < 2 })), due: [due] };
+    refillAnswer = dueDay;
+    await panelShot("0-refill-due", refillView);
+    refillAnswer = { ...dueDay, due: [{ ...due, saved: { nextDue: "2026-12-18" }, items: owedItems.map((i) => ({ ...i, usageNow: null })) }] };
+    await panelShot("0-refill-due-saved", refillView);
+    refillAnswer = { ...dueDay, due: [{ ...due, saved: { nextDue: "2026-12-18" }, items: owedItems }] };
+    await panelShot("0-refill-due-usage", refillView, "document.querySelector('.refill-due .primary').click()");
+    refillAnswer = { ...dueDay, due: [{ ...due, saved: { nextDue: "2026-12-18" }, items: owedItems.map((i, k) => ({ ...i, ordered: [30, 10][k], usageNow: null })) }] };
+    await panelShot("0-refill-due-changed", refillView);
+    // an early visit for owed drugs: 5 rounds, long names, every warning, and the step that names the drugs
+    const dueLong: RefillDue = {
+      ...due, round: 4, owed: true, due: "2026-12-18",
+      plan: { ...due.plan, dates: ["2026-11-27", "2026-12-04", "2026-12-08", "2026-12-15", "2027-01-05"] },
+      items: [{ ...due.items[0], name: longName, usage: longItem.usage, ordered: 30, usageNow: refillDemo.items[0].usage, otherDoctor: true }, { ...due.items[1], ordered: 0, usageNow: null, problem: "วิธีใช้ไม่ตรงกับแผน ให้ส่งกลับแพทย์" }],
+    };
+    refillAnswer = { ...dueDay, due: [dueLong], plan: { ...plan, id: 2, status: "completed", bookedDb: "hosxp_train" } };
+    await panelShot("0-refill-due-confirm", refillView, "document.querySelector('.refill-result input').click(); setTimeout(() => document.querySelector('.refill-due .primary').click(), 50)");
+
+    await panelShot("0-refill-doctor", { ...refillView, panel: "refillNotice", notices: { state: "ok", level: "doctor", notices } });
+    await panelShot("0-refill-basic", { ...refillView, panel: "refillNotice", notices: { state: "ok", level: "basic", notices: [{ ...notices[0], items: [] }] } });
+    await panelShot("0-refill-list", { ...refillView, panel: "refillList" }, "document.querySelectorAll('.due-main .plain')[1].click(); setTimeout(() => document.querySelectorAll('.due-results input')[2].click(), 50)");
     showWarning({ title: "แจ้งเตือน", hn: DEMO_HN, lines: rduLines([pendingHit]) }, { offscreen: true });
     await new Promise((r) => setTimeout(r, 700));
     writeFileSync(join(SHOT_DIR, "0-warn.png"), (await warnWin!.capture()).toPNG());
@@ -215,10 +282,10 @@ app.whenReady().then(async () => {
   // Sticky top bar (replaces the tray icon): shows the HN HOSxP displays right now.
   // On a new HN it also fetches that patient's RLU items and "จัดเก็บ" opportunities (once per HN, again after a save of that patient).
   // Their buttons open a separate window: centred, or for RLU a dropdown under its badge.
-  let bar: TopbarStatus = { hn: null, panel: null, update: null, refill: false, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } };
+  let bar: TopbarStatus = { hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } };
   let settings: ServicePoint = { state: "loading" };
   let server: ServerSetting = { url: cfg.serverUrl, state: "idle" };
-  const view = () => ({ hn: bar.hn, panel: bar.panel!, save: bar.save, settings, server, version: app.getVersion(), rlu: bar.rlu, rdu: bar.rdu, opps: bar.opps, authen: bar.authen });
+  const view = () => ({ hn: bar.hn, panel: bar.panel!, save: bar.save, settings, server, version: app.getVersion(), rlu: bar.rlu, rdu: bar.rdu, opps: bar.opps, authen: bar.authen, notices: bar.notices });
   const showSettings = (next: ServicePoint) => {
     settings = next;
     if (lab.isOpen() && bar.panel === "settings") lab.update(view());
@@ -230,7 +297,29 @@ app.whenReady().then(async () => {
     const r = await fetchOpportunities(cfg, hn);
     if (bar.hn === hn) setBar({ opps: r ? { state: "ok", ...r } : { state: "error" } });
   };
-  // The on-screen patient's badges (Authen/close, RLU, RDU, opportunities); one fetch at a time per HN.
+  // Also fetched again after every refill action: only the newest answer counts.
+  let noticesAsked = 0;
+  const loadNotices = async (hn: string) => {
+    if (bar.hn !== hn) return;
+    const asked = ++noticesAsked;
+    const r = await fetchRefillNotices(cfg, hn);
+    if (bar.hn === hn && asked === noticesAsked) setBar({ notices: r ? { state: "ok", ...r } : { state: "error" } });
+  };
+  // The pharmacy's due list, for its panel and for the count on the bar. One request at a time, in order: an older
+  // answer never replaces a newer one. A refused call says nothing about the list, so the count stays.
+  let listQueue: Promise<unknown> = Promise.resolve();
+  const askRefillList = (cmd: RefillContactCommand | null): Promise<RefillListResult> => {
+    const answer = listQueue.then(async () => {
+      const r = await refillList(cfg, cmd);
+      if (r.ok) setBar({ refillList: { state: "ok", count: r.list.rows.length, urgent: r.list.rows.some((x) => x.due <= r.list.today) } });
+      else if (!cmd) setBar({ refillList: { state: "error" } });
+      if (cmd) log(`refill call ${r.ok ? "saved" : "refused"}`);
+      return r;
+    });
+    listQueue = answer.catch(() => {}); // an unexpected error must not stop the requests after it
+    return answer;
+  };
+  // The on-screen patient's badges (Authen/close, RLU, RDU, opportunities, refill); one fetch at a time per HN.
   const loading = new Set<string>();
   const loadPatient = (hn: string) => {
     if (loading.has(hn)) return;
@@ -240,6 +329,7 @@ app.whenReady().then(async () => {
       fetchRlu(cfg, hn).then((items) => bar.hn === hn && setBar({ rlu: items ? { state: "ok", items } : { state: "error" } })),
       fetchRdu(cfg, hn).then((hits) => bar.hn === hn && setBar({ rdu: hits ? { state: "ok", hits } : { state: "error" } })),
       refreshOpps(),
+      loadNotices(hn),
     ]).finally(() => loading.delete(hn));
   };
   const loadSettings = async (module?: string) => {
@@ -251,6 +341,7 @@ app.whenReady().then(async () => {
       log(`service point set to ${module}`);
       await modules.refresh(); // the next save is checked with the new module right away
       void refreshOpps();
+      if (bar.hn) void loadNotices(bar.hn); // another module may see more or less of them
     }
   };
   const showServer = (next: ServerSetting) => {
@@ -277,8 +368,9 @@ app.whenReady().then(async () => {
     await modules.refresh();
     void loadSettings();
     if (bar.hn) loadPatient(bar.hn);
+    if (bar.refill) void askRefillList(null);
   };
-  const ownPanel = (p: Panel) => p === "settings" || p === "save";
+  const ownPanel = (p: Panel) => p === "settings" || p === "save" || p === "refillList";
   const setBar = (patch: Partial<TopbarStatus>) => {
     bar = { ...bar, ...patch };
     topbar.update(bar);
@@ -297,11 +389,15 @@ app.whenReady().then(async () => {
     (url) => void changeServer(url),
     async (cmd) => {
       // the HN on screen now, not one the panel kept; the server also checks the visit open on this PC
-      if (!bar.hn) return { ok: false, messages: ["ไม่มีคนไข้แสดงอยู่ใน HOSxP"] };
-      const r = await refill(cfg, bar.hn, cmd);
+      const { hn } = bar;
+      if (!hn) return { ok: false, messages: ["ไม่มีคนไข้แสดงอยู่ใน HOSxP"] };
+      const r = await refill(cfg, hn, cmd);
       if (cmd) log(`refill ${cmd.action} ${r.ok ? "ok" : "refused"}`);
+      if (r.ok) void loadNotices(hn); // a reload too: it may follow an action whose result was not known
+      if (r.ok && cmd) void askRefillList(null);
       return r;
     },
+    askRefillList,
   );
   const topbar = new TopbarWindow({
     onPanel: (panel) => {
@@ -369,16 +465,22 @@ app.whenReady().then(async () => {
     if (hn !== undefined && hn !== bar.hn) {
       // undefined: HOSxP busy, keep the last HN
       if (!bar.panel || !ownPanel(bar.panel)) lab.close(); // the open results belonged to the previous patient
-      setBar({ hn, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
+      setBar({ hn, notices: { state: "loading" }, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
       loading.clear(); // a fetch started before the user left and came back may have dropped some results: fetch again
       drugText = ""; // the box is checked again for the new patient
       warned.clear();
       if (hn) loadPatient(hn);
     }
-    const hasRefill = modules.list().some((m) => m.code === REFILL_MODULE); // follows the admin page and the gear
-    if (hasRefill !== bar.refill) setBar({ refill: hasRefill });
+    const codes = modules.list().map((m) => m.code); // follows the admin page and the gear
+    const hasRefill = codes.includes(REFILL_MODULE);
+    const refillWatch = codes.some((c) => REFILL_WATCH.includes(c));
+    if (hasRefill !== bar.refill || refillWatch !== bar.refillWatch) {
+      if (hasRefill && !bar.refill) void askRefillList(null);
+      setBar({ refill: hasRefill, refillWatch });
+    }
     void checkDrug();
   }, HN_POLL_MS);
+  setInterval(() => bar.refill && void askRefillList(null), REFILL_LIST_MS);
 
   if (!w.isElevated()) log("WARNING: not running as Administrator; saves in an elevated HOSxP are not seen");
   // Say so on the top bar instead of failing silently (checked every few seconds: HOSxP may be restarted elevated).

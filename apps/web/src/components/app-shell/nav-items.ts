@@ -27,5 +27,6 @@ export const adminSection: NavSection = {
     { label: "โอกาสเพิ่มรายได้", href: "/admin/opportunities" },
     { label: "RLU (แล็บ)", href: "/admin/rlu" },
     { label: "RDU (ยา)", href: "/admin/rdu" },
+    { label: "Refill (ยา)", href: "/admin/refill" },
   ],
 };

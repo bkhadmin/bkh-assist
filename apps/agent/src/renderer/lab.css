@@ -5,6 +5,7 @@
   --muted: #5b6470;
   --border: #e2e5e9;
   --brand: #0f6e73;
+  --on-brand: #ffffff;
   --brand-soft: #e3f2f2;
   --green: #1e7b4d;
   --green-dot: #2fb36d;
@@ -12,6 +13,8 @@
   --red: #c4321c;
   --red-dot: #e5483a;
   --red-soft: #fdece9;
+  --amber: #8a5a00;
+  --amber-soft: #fff3d6;
   --shadow: 0 14px 36px rgba(16, 24, 40, 0.24), 0 3px 8px rgba(16, 24, 40, 0.1);
   color-scheme: light;
 }
@@ -23,6 +26,7 @@
     --muted: #a3abb5;
     --border: #353b43;
     --brand: #5cc3c8;
+    --on-brand: #0b2a2c;
     --brand-soft: #173a3c;
     --green: #5fd19c;
     --green-dot: #5fd19c;
@@ -30,6 +34,8 @@
     --red: #ff8a75;
     --red-dot: #ff8a75;
     --red-soft: #3b2420;
+    --amber: #f2c14e;
+    --amber-soft: #3a2f14;
     --shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 3px 8px rgba(0, 0, 0, 0.3);
     color-scheme: dark;
   }
@@ -79,6 +85,7 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .summary.green { color: var(--green); background: var(--green-soft); }
 .summary.red { color: var(--red); background: var(--red-soft); }
 .summary .dot { flex: none; }
+.summary .dot:not(:empty) { width: auto; height: auto; margin: 0; background: none; } /* a mark (✓ !), not a dot */
 
 .body { flex: 1; padding: 6px 0; overflow: auto; }
 .msg { padding: 18px; color: var(--muted); }
@@ -127,7 +134,7 @@ td { padding: 10px 18px; border-top: 1px solid var(--border); font-variant-numer
 .server .ok, .server .bad { font-size: 12.5px; font-weight: 600; }
 .server .ok { color: var(--green); }
 .server .bad { color: var(--red, #c0392b); }
-.primary { padding: 7px 18px; border-radius: 8px; font-weight: 700; color: #ffffff; background: var(--brand); }
+.primary { padding: 7px 18px; border-radius: 8px; font-weight: 700; color: var(--on-brand); background: var(--brand); }
 .primary:disabled { opacity: 0.45; cursor: default; }
 
 /* price per item and the total above the footer */
@@ -168,7 +175,7 @@ td { padding: 10px 18px; border-top: 1px solid var(--border); font-variant-numer
 
 /* save check panel (large) */
 .summary.big { font-size: 16px; padding: 12px 16px; }
-.summary.amber { color: #8a5a00; background: #fff3d6; }
+.summary.amber { color: var(--amber); background: var(--amber-soft); }
 .opps.missing { padding-top: 10px; gap: 6px; }
 .opps.missing li { align-items: center; padding: 12px 14px; font-size: 16px; }
 .opps.missing .sev { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
@@ -223,13 +230,60 @@ td { padding: 10px 18px; border-top: 1px solid var(--border); font-variant-numer
 .refill-notes { list-style: none; margin: 10px 18px 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; }
 .refill .refill-notes { margin: 10px 0 0; }
 .refill-notes.red { color: var(--red); background: var(--red-soft); }
-.refill-notes.amber { color: #8a5a00; background: #fff3d6; }
+.refill-notes.amber { color: var(--amber); background: var(--amber-soft); }
 .refill > .summary { margin: 0 0 10px; }
 .refill-next { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .refill-next b { color: var(--text); }
 .refill .actions { margin-bottom: 6px; }
 .refill-reload { padding: 0 18px 8px; }
+.refill-reload.top { float: right; padding-top: 8px; } /* beside the title: needed after every change in HOSxP */
 .plain { padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; font-weight: 600; }
 .plain:hover { background: var(--surface-2); }
 .plain:disabled { opacity: 0.45; cursor: default; }
 .plain.danger { color: var(--red); }
+.refill-pick.off { cursor: default; }
+.refill-pick.off .refill-drug { opacity: 0.6; }
+.refill-table small.warn { color: var(--amber); font-weight: 600; }
+.refill-table small.bad { color: var(--red); font-weight: 600; }
+.tag-amber { margin: 0 6px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--amber); background: var(--amber-soft); }
+/* errors of the last action stay in sight: its button may be far down */
+.body > .refill-notes.red { position: sticky; top: 0; z-index: 1; }
+
+/* Refill panel: a refill of an earlier plan */
+.refill-due { border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+.refill-due h2, .refill-own { font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
+.refill-due h2 small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+.refill-own { padding: 4px 18px 0; margin: 0; }
+.refill-result { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.refill-pickup { grid-column: 2; display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.refill-pickup small { color: var(--muted); font-weight: 400; }
+.refill-pickup input, .due-note textarea { padding: 5px 7px; border: 1px solid var(--border); border-radius: 7px; font: inherit; color: var(--text); background: var(--surface); }
+.refill-pickup input:focus-visible, .due-note textarea:focus-visible, .point input:focus-visible, .due-results input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.refill-more > summary { padding: 8px 18px; font-weight: 600; color: var(--brand); cursor: pointer; }
+.refill-more > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+/* refill notice (doctor, screening) */
+.refill-plans { padding-top: 10px; }
+.refill-plans .rdu-drugs { font-size: 14px; }
+
+/* the pharmacy's due list */
+.due-group { padding: 2px 18px 6px; }
+.due-group h2 { font-size: 14px; font-weight: 700; margin-bottom: 2px; }
+.due-group h2.red { color: var(--red); }
+.due-group h2.amber { color: var(--amber); }
+.due-group > ul { list-style: none; padding: 0; display: grid; gap: 4px; }
+.due-group > ul > li { padding: 6px 10px; border-radius: 8px; background: var(--surface-2); }
+.due-main { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; font-variant-numeric: tabular-nums; }
+.due-main small, .due-drugs, .due-last, .due-note small { font-size: 12.5px; color: var(--muted); }
+.due-main .plain { margin-left: auto; padding: 3px 10px; background: var(--surface); }
+.due-hn { user-select: text; }
+.due-drugs, .due-last { overflow-wrap: anywhere; }
+.due-call-form { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.due-call-form fieldset { border: 0; padding: 0; min-width: 0; }
+.due-call-form .refill-notes { margin: 8px 0 0; }
+.due-call-form .actions { margin-top: 6px; }
+.due-results { display: flex; gap: 18px; margin-bottom: 4px; font-weight: 600; }
+.due-results label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.due-results input { margin: 0; accent-color: var(--brand); }
+.due-note { display: block; font-size: 13px; }
+.due-note textarea { display: block; width: 100%; margin: 2px 0; resize: none; }
