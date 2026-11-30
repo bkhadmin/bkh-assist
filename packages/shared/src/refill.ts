@@ -157,6 +157,66 @@ export function clinicDaysFrom(rows: { weekday: number; total: number; byDoctor:
   return [...new Set([...days, weekdayOf(appointmentDate)])].sort(); // the nurse booked this one, so it is open
 }
 
+/** One visit's record of giving refill drugs. nextDue null = the round is closed; a date = the rest of it is owed then. */
+export type RefillGiven = { round: number; nextDue: string | null };
+
+/**
+ * Which refill comes next, from the records in the order they were saved: the first round (2..N) that is not closed,
+ * on its planned date or on the date its owed drugs are to be picked up. When every round is closed but drugs are
+ * left (the pharmacist gave less), the last round stays open until the doctor's appointment. Null = nothing is left.
+ */
+export function nextRefill(p: { dates: string[]; end: string; given: RefillGiven[]; left: number }): { round: number; due: string; owed: boolean } | null {
+  if (p.left <= 0) return null;
+  for (let round = 2; round <= p.dates.length; round++) {
+    const records = p.given.filter((g) => g.round === round);
+    if (records.some((g) => g.nextDue === null)) continue;
+    const owed = records.at(-1)?.nextDue ?? null;
+    return { round, due: owed ?? p.dates[round - 1], owed: owed !== null };
+  }
+  return { round: p.dates.length, due: p.end, owed: true };
+}
+
+/**
+ * Suggested quantity to give now, for the pharmacist to change: with everything given so far (`given`, round 1
+ * included) it lasts from the plan's start to the next round; the last round gives all that is left. Counting from
+ * the start means an early visit, a late one or a partial one corrects itself.
+ */
+export function suggestGive(p: { start: string; dates: string[]; round: number; total: number; given: number; perDay: number }): number {
+  const left = Math.max(0, p.total - p.given);
+  if (p.round >= p.dates.length) return left;
+  return Math.min(left, Math.max(0, needFor(p.perDay, p.start, p.dates[p.round]) - p.given));
+}
+
+/**
+ * Why a visit's refill may not be recorded (Thai, shown as is); empty = fine. The quantity may differ from the plan
+ * (the pharmacist adjusts it to the appointment days), but never exceeds what the doctor ordered, and another usage
+ * or an unknown one (`problem`) goes back to the doctor.
+ */
+export function giveProblems(p: {
+  today: string;
+  end: string;
+  nextDue: string | null;
+  holidays: string[];
+  holidaysUntil: string | null;
+  items: { name: string; left: number; ordered: number; problem: string | null }[];
+}): string[] {
+  const out: string[] = [];
+  if (!p.items.some((i) => i.ordered > 0)) out.push("ยังไม่พบยาของแผนนี้ในใบสั่งยา สั่งใน HOSxP แล้วกดบันทึกก่อน");
+  for (const i of p.items) {
+    if (i.ordered > 0 && i.problem) out.push(`${i.name}: ${i.problem}`);
+    else if (i.ordered > i.left) out.push(`${i.name}: สั่ง ${i.ordered} เกินจำนวนคงเหลือ ${i.left}`);
+  }
+  if (p.nextDue !== null) {
+    if (Number.isNaN(dayNo(p.nextDue))) out.push("ใส่วันที่มารับยาส่วนที่ค้าง");
+    else if (p.nextDue <= p.today) out.push("วันที่มารับยาส่วนที่ค้างต้องหลังวันนี้");
+    else if (p.nextDue > p.end) out.push("วันที่มารับยาส่วนที่ค้างต้องไม่เกินวันนัดพบแพทย์");
+    else if (p.holidays.includes(p.nextDue)) out.push("วันที่มารับยาส่วนที่ค้างตรงกับวันหยุด");
+    else if (!p.holidaysUntil || p.nextDue > p.holidaysUntil) out.push("HOSxP ยังไม่ได้กรอกวันหยุดถึงวันที่มารับยาส่วนที่ค้าง");
+    if (p.items.every((i) => i.ordered >= i.left)) out.push("จ่ายครบตามที่แพทย์สั่งแล้ว ไม่มียาค้าง");
+  }
+  return out;
+}
+
 const Ymd = z.iso.date();
 const Login = z.string().trim().min(1).max(100);
 
@@ -165,9 +225,10 @@ export const RefillPlanSchema = z.object({
   id: z.number().int(),
   /**
    * draft = saved, HOSxP's qty not checked yet; verified = HOSxP has round 1's qty; booking = an attempt to book
-   * started and its result is not known (book again: nothing is booked twice); booked = the refills are in HOSxP
+   * started and its result is not known (book again: nothing is booked twice); booked = the refills are in HOSxP;
+   * completed = everything the doctor ordered has been given
    */
-  status: z.enum(["draft", "verified", "booking", "booked"]),
+  status: z.enum(["draft", "verified", "booking", "booked", "completed"]),
   /** HOSxP database the refills were booked in (not the live one while testing); null = not booked */
   bookedDb: z.string().nullable().default(null),
   start: Ymd,
@@ -180,6 +241,42 @@ export const RefillPlanSchema = z.object({
 });
 export type RefillPlan = z.infer<typeof RefillPlanSchema>;
 
+/** A booked plan from an earlier visit of this patient: this visit's refill is given from it. */
+export const RefillDueSchema = z.object({
+  plan: RefillPlanSchema,
+  /** the round this visit gives (or gave, when `saved`) */
+  round: z.number().int(),
+  /** its date: planned, or the pick-up date of owed drugs */
+  due: Ymd,
+  owed: z.boolean(),
+  /** this visit's record, when it was already saved; null = not recorded */
+  saved: z.object({ nextDue: Ymd.nullable() }).nullable(),
+  items: z.array(
+    z.object({
+      /** = plan.items[].id */
+      id: z.string(),
+      name: z.string(),
+      units: z.string(),
+      usage: z.string(),
+      total: z.number(),
+      /** given before this visit, round 1 included; left = total - given */
+      given: z.number(),
+      suggested: z.number(),
+      /** quantity of this drug in this visit's HOSxP order now; 0 = not ordered */
+      ordered: z.number(),
+      /** quantity in this visit's saved record; null = nothing saved. Not equal to `ordered` = HOSxP changed since: save again */
+      recorded: z.number().nullable().default(null),
+      /** the label text ordered now, when it differs from the plan's although the usage code is the same; null = no difference. A warning the pharmacist must confirm */
+      usageNow: z.string().nullable().default(null),
+      /** why this order cannot count (another usage, the order and dispensing quantities differ …), Thai; null = fine */
+      problem: z.string().nullable(),
+      /** ordered by another doctor than the plan's order: a warning, not a refusal */
+      otherDoctor: z.boolean(),
+    }),
+  ),
+});
+export type RefillDue = z.infer<typeof RefillDueSchema>;
+
 /**
  * `GET /api/agent/refill?hn=&machine=` and the answer to every POST: the visit open on this machine in HOSxP
  * (vn_lock). Never names/CID of the patient. `staff` = HOSxP login that has it open, shown before saving.
@@ -191,7 +288,9 @@ export const RefillContextSchema = z.object({
   start: Ymd,
   /** id = opitemrece.hos_guid: one order line (a drug may be ordered twice) */
   items: z.array(
-    z.object({ id: z.string(), name: z.string(), units: z.string(), usage: z.string(), qty: z.number(), perDay: z.number().nullable() }),
+    z.object({ id: z.string(), name: z.string(), units: z.string(), usage: z.string(), qty: z.number(), perDay: z.number().nullable(),
+      /** the drug is in another unfinished plan of this patient: it cannot be split again */
+      inPlan: z.boolean().default(false) }),
   ),
   /** future appointments booked in this visit by the nurse; one is the plan's end */
   appointments: z.array(z.object({ id: z.number().int(), date: Ymd, time: z.string().nullable(), clinic: z.string(), clinicDays: z.array(z.number().int()) })),
@@ -203,7 +302,10 @@ export const RefillContextSchema = z.object({
   canSave: z.boolean(),
   /** HOSxP database that refills would be booked in; null = booking is off */
   bookingDb: z.string().nullable().default(null),
+  /** the plan made in this visit */
   plan: RefillPlanSchema.nullable(),
+  /** booked plans made in earlier visits that this visit can give from (or already did) */
+  due: z.array(RefillDueSchema).default([]),
 });
 export type RefillContext = z.infer<typeof RefillContextSchema>;
 
@@ -228,6 +330,78 @@ export const RefillRequestSchema = z.discriminatedUnion("action", [
   }),
   z.object({ ...Base, action: z.literal("verify"), planId: z.number().int().positive() }),
   z.object({ ...Base, action: z.literal("book"), planId: z.number().int().positive() }),
+  /**
+   * record what this visit gave. `items` = what the user saw (the ordered quantity, 0 = not ordered, and usageNow,
+   * which they confirmed when it is not null): refused when HOSxP differs
+   */
+  z.object({
+    ...Base,
+    action: z.literal("give"),
+    planId: z.number().int().positive(),
+    nextDue: Ymd.nullable(),
+    items: z.array(z.object({ id: z.string().min(1).max(64), ordered: z.number().int().min(0).max(100_000), usageNow: z.string().max(2000).nullable() })).min(1).max(50),
+  }),
+  /** remove this visit's record, only when its drugs are no longer ordered in HOSxP */
+  z.object({ ...Base, action: z.literal("ungive"), planId: z.number().int().positive() }),
   z.object({ ...Base, action: z.literal("cancel"), planId: z.number().int().positive() }),
 ]);
 export type RefillRequest = z.infer<typeof RefillRequestSchema>;
+
+/**
+ * `GET /api/agent/refill-notice?hn=&machine=`: unfinished plans of the patient on screen. What a machine may see
+ * depends on its modules (the highest wins):
+ * - pharmacy (Pharmacy): every unfinished plan, with the drugs left
+ * - doctor (Doctorcheck): plans whose drugs may be split already (not drafts), with the drugs left, to avoid ordering them again
+ * - basic (OPDVisitcheck): booked plans, round and date only, no drugs
+ * - none: an empty list
+ */
+export const RefillNoticeSchema = z.object({
+  planId: z.number().int(),
+  status: RefillPlanSchema.shape.status,
+  /** next round to give, of `rounds`, and its date (a pick-up of owed drugs when `owed`) */
+  round: z.number().int(),
+  rounds: z.number().int(),
+  due: Ymd,
+  owed: z.boolean(),
+  /** the day the plan was made, and the doctor's appointment */
+  start: Ymd,
+  end: Ymd,
+  /** drugs not given yet; empty at level basic */
+  items: z.array(z.object({ name: z.string(), units: z.string(), left: z.number() })),
+});
+export type RefillNotice = z.infer<typeof RefillNoticeSchema>;
+export const RefillNoticesSchema = z.object({
+  hn: z.string(),
+  level: z.enum(["none", "basic", "doctor", "pharmacy"]),
+  notices: z.array(RefillNoticeSchema),
+});
+export type RefillNotices = z.infer<typeof RefillNoticesSchema>;
+
+/** How a call to the patient ended. */
+export const RefillContactResultSchema = z.enum(["reached", "no_answer", "other"]);
+export type RefillContactResult = z.infer<typeof RefillContactResultSchema>;
+
+/**
+ * `GET /api/agent/refill-list?machine=` and the answer to its POST, for machines with the Pharmacy module only:
+ * unfinished plans to act on, the earliest date first. That is booked plans due within `notifyDays` days or overdue,
+ * and plans from before today that were never booked. HN only, never names/CID.
+ */
+export const RefillListSchema = z.object({
+  today: Ymd,
+  notifyDays: z.number().int(),
+  rows: z.array(
+    RefillNoticeSchema.extend({
+      hn: z.string(),
+      lastContact: z.object({ at: z.string(), result: RefillContactResultSchema, note: z.string(), by: z.string() }).nullable(),
+    }),
+  ),
+});
+export type RefillList = z.infer<typeof RefillListSchema>;
+/** `POST /api/agent/refill-list`: record a call. Who called = the latest HOSxP login on this PC today (onlineuser). */
+export const RefillContactRequestSchema = z.object({
+  machine: Base.machine,
+  planId: z.number().int().positive(),
+  result: RefillContactResultSchema,
+  note: z.string().trim().max(300),
+});
+export type RefillContactRequest = z.infer<typeof RefillContactRequestSchema>;

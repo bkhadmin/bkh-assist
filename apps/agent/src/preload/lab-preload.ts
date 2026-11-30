@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { LabView, RefillCommand, RefillResult } from "../shared/alert-state";
+import type { LabView, RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 
 // The first view can arrive before React has subscribed (it renders asynchronously): keep the latest one.
 let last: LabView | null = null;
@@ -32,6 +32,10 @@ contextBridge.exposeInMainWorld("bkhLab", {
   /** refill panel: load the open visit (null) or run an action on it */
   refill(cmd: RefillCommand | null): Promise<RefillResult> {
     return ipcRenderer.invoke("lab:refill", cmd);
+  },
+  /** due list panel: load the list (null) or record a call */
+  refillList(cmd: RefillContactCommand | null): Promise<RefillListResult> {
+    return ipcRenderer.invoke("lab:refill-list", cmd);
   },
   /** RLU dropdown: its content height (CSS px), so the window fits it */
 });

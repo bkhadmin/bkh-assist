@@ -4,6 +4,7 @@ import type { Panel, SaveCheck, TopbarCommand, TopbarStatus } from "../shared/al
 import noviceUrl from "../../resources/novice.svg";
 import { thaiDate } from "./dates";
 import { baht, priceSum } from "./money";
+import { noticeText } from "./refill-text";
 import "./topbar.css";
 
 declare global {
@@ -76,7 +77,7 @@ function SaveBadge({ save: c, screenHn, active, onClick }: { save: SaveCheck; sc
 }
 
 function Topbar() {
-  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
+  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     window.bkhTop.onStatus(setS);
@@ -127,6 +128,11 @@ function Topbar() {
     : s.rdu.state === "error" ? "ตรวจ RDU ไม่ได้ (เชื่อมต่อ server ไม่ได้)"
     : rduHits.length ? `เข้าเกณฑ์: ${rduHits.map((h) => h.label).join(", ")}`
     : "ไม่มีรายการที่เข้าเกณฑ์ RDU";
+  // Refill: the patient's unfinished plans, as much as this PC's module may see
+  const { level, notices } = s.notices.state === "ok" ? s.notices : { level: "none", notices: [] };
+  const noticeTexts = level === "none" ? [] : notices.map((n) => noticeText(n, today()));
+  const pharmacyTexts = level === "pharmacy" ? noticeTexts : [];
+  const due = s.refillList.state === "ok" ? s.refillList : null;
 
   return (
     <div className="bar">
@@ -168,17 +174,56 @@ function Topbar() {
           {rduHits.length > 0 && <span className="count amber">{rduHits.length}</span>}
         </button>
       )}
-      {s.hn && s.refill && (
+      {/* the server may know of the pharmacy module before this PC does: a notice is never hidden */}
+      {s.hn && (s.refill || pharmacyTexts.length > 0) && (
         <button
           className={`lab ${s.panel === "refill" ? "active" : ""}`}
-          title="แบ่งจ่ายยาเป็นงวด (refill) ของ visit ที่เปิดอยู่ใน HOSxP"
+          title={pharmacyTexts.length ? `คนไข้มีแผน refill ที่ยังจ่ายไม่ครบ: ${pharmacyTexts.join(" / ")} · คลิกเปิด` : "แบ่งจ่ายยาเป็นงวด (refill) ของ visit ที่เปิดอยู่ใน HOSxP"}
           aria-expanded={s.panel === "refill"}
           onClick={() => togglePanel("refill")}
         >
-          Refill
+          {pharmacyTexts.length > 0 && <span key={`${s.hn}-${pharmacyTexts.join()}`} className="light amber" />}
+          {["Refill", ...pharmacyTexts.slice(0, 1)].join(" · ")}
+          {pharmacyTexts.length > 1 && <span className="count amber">{pharmacyTexts.length}</span>}
         </button>
       )}
+      {s.hn && (level === "doctor" || level === "basic") && noticeTexts.length > 0 && (
+        <button
+          className={`ofc ${s.panel === "refillNotice" ? "active" : ""}`}
+          title={`${level === "doctor" ? "ตรวจยา refill ที่ยังจ่ายไม่ครบก่อนสั่งยาซ้ำ" : "ถ้ามารับยา ให้ส่งไปห้องยา"}: ${noticeTexts.join(" / ")} · คลิกดูรายละเอียด`}
+          aria-expanded={s.panel === "refillNotice"}
+          onClick={() => togglePanel("refillNotice")}
+        >
+          {level === "doctor" ? "มียา refill คงเหลือ" : `มียา refill ${noticeTexts[0]}`}
+          {noticeTexts.length > 1 && <span className="count">{noticeTexts.length}</span>}
+        </button>
+      )}
+      {/* level none here = the server and this PC disagree about its modules: not "no refill" either */}
+      {s.hn && s.refillWatch && level === "none" && (
+        <span
+          className="unknown"
+          role="status"
+          title={s.notices.state === "loading" ? "กำลังตรวจว่าคนไข้มียา refill ค้างหรือไม่" : "ตรวจไม่ได้ว่าคนไข้มียา refill ค้างหรือไม่ · สอบถามห้องยา"}
+        >
+          {s.notices.state === "loading" ? "Refill กำลังตรวจ…" : "Refill ตรวจไม่ได้"}
+        </span>
+      )}
       <span className="grow" />
+      {s.refill && (
+        <button
+          className={`lab ${s.panel === "refillList" ? "active" : ""}`}
+          title={
+            due ? `นัด refill ที่ต้องติดตาม ${due.count} รายการ${due.urgent ? " มีรายการที่ถึงหรือเลยกำหนดแล้ว" : ""} · คลิกดูรายการ`
+            : s.refillList.state === "loading" ? "กำลังโหลดรายการนัด refill"
+            : "โหลดรายการนัด refill ไม่ได้ ยังไม่รู้ว่ามีกี่รายการ · คลิกลองใหม่"
+          }
+          aria-expanded={s.panel === "refillList"}
+          onClick={() => togglePanel("refillList")}
+        >
+          นัด refill
+          <span className={`count ${due?.urgent ? "amber" : "none"}`}>{due ? `${due.urgent ? "! " : ""}${due.count}` : s.refillList.state === "loading" ? "…" : "?"}</span>
+        </button>
+      )}
       {s.authen.state === "ok" && s.authen.hipdata === "OFC" && (
         <button
           className={`ofc ${s.panel === "ofc" ? "active" : ""}`}

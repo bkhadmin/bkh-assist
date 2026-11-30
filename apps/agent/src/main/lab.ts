@@ -1,6 +1,6 @@
 /** Lab lookups for the top bar (through the server; the agent never talks to HIS directly). */
-import { AGENT_KEY_HEADER, ApiErrorSchema, RefillContextSchema, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
-import type { RefillCommand, RefillResult } from "../shared/alert-state";
+import { AGENT_KEY_HEADER, ApiErrorSchema, RefillContextSchema, RefillListSchema, RefillNoticesSchema, type RefillNotices, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
+import type { RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 import type { AgentConfig } from "./config";
 
 /** RLU items of a patient (every active item, admin order, with its last 3 results); null when the server cannot answer. */
@@ -60,19 +60,50 @@ export async function fetchAuthen(cfg: AgentConfig, hn: string): Promise<Omit<Ag
   }
 }
 
-/** Refill panel: load the visit open on this PC (cmd null) or run an action on it. Messages are shown as is. */
+/** Unfinished refill plans of a patient; null when the server cannot answer (which is never "no plan"). */
+export async function fetchRefillNotices(cfg: AgentConfig, hn: string): Promise<Omit<RefillNotices, "hn"> | null> {
+  try {
+    const url = `${cfg.serverUrl}/api/agent/refill-notice?hn=${encodeURIComponent(hn)}&machine=${encodeURIComponent(cfg.machine)}`;
+    const res = await fetch(url, { headers: { [AGENT_KEY_HEADER]: cfg.agentKey }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const parsed = RefillNoticesSchema.safeParse(await res.json());
+    return parsed.success && parsed.data.hn === hn ? { level: parsed.data.level, notices: parsed.data.notices } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Refill panel: load the visit open on this PC (cmd null) or run an action on it. */
 export async function refill(cfg: AgentConfig, hn: string, cmd: RefillCommand | null): Promise<RefillResult> {
-  const url = `${cfg.serverUrl}/api/agent/refill`;
+  const r = await ask(cfg, "/api/agent/refill", { hn }, cmd, RefillContextSchema);
+  return r.ok ? { ok: true, context: r.data } : r;
+}
+
+/** Due list panel: load the list (cmd null) or record a call. */
+export async function refillList(cfg: AgentConfig, cmd: RefillContactCommand | null): Promise<RefillListResult> {
+  const r = await ask(cfg, "/api/agent/refill-list", {}, cmd, RefillListSchema);
+  return r.ok ? { ok: true, list: r.data } : r;
+}
+
+/** GET with `who` (cmd null), or POST cmd and `who`; the machine is added to both. Messages are shown as is. */
+async function ask<T>(
+  cfg: AgentConfig,
+  path: string,
+  who: Record<string, string>,
+  cmd: object | null,
+  schema: { safeParse(json: unknown): { success: true; data: T } | { success: false } },
+): Promise<{ ok: true; data: T } | { ok: false; messages: string[] }> {
+  const url = `${cfg.serverUrl}${path}`;
   const headers = { [AGENT_KEY_HEADER]: cfg.agentKey, "content-type": "application/json" };
   const signal = AbortSignal.timeout(15_000);
   try {
     const res = cmd
-      ? await fetch(url, { method: "POST", headers, signal, body: JSON.stringify({ ...cmd, hn, machine: cfg.machine }) })
-      : await fetch(`${url}?hn=${encodeURIComponent(hn)}&machine=${encodeURIComponent(cfg.machine)}`, { headers, signal });
+      ? await fetch(url, { method: "POST", headers, signal, body: JSON.stringify({ ...cmd, ...who, machine: cfg.machine }) })
+      : await fetch(`${url}?${new URLSearchParams({ ...who, machine: cfg.machine })}`, { headers, signal });
     const json: unknown = await res.json();
     if (res.ok) {
-      const parsed = RefillContextSchema.safeParse(json);
-      if (parsed.success) return { ok: true, context: parsed.data };
+      const parsed = schema.safeParse(json);
+      if (parsed.success) return { ok: true, data: parsed.data };
     } else {
       const parsed = ApiErrorSchema.safeParse(json);
       const messages = parsed.success ? (parsed.data.issues ?? []).map((i) => i.message) : [];

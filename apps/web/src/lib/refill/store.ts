@@ -5,10 +5,13 @@ import {
   type RefillContext, type RefillPlan, type RefillRequest,
 } from "@bkh/shared";
 import { assistExecute, assistQuery, assistTransaction } from "@/lib/assist";
-import { hisQuery } from "@/lib/his";
 import { CommitUnknown, RefillError, bookAll, findBooked, type Booking } from "./booking";
+import { dueOf, give, ungive, type Visit } from "./give";
+import { usageText, type OrderLine } from "./give-rules";
+import { his, type Query } from "./his-reader";
 import { bookingDb, withHisWriter } from "./his-writer";
-import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT } from "./sql";
+import { assertInNoOtherPlan, lockPatient, planChanged, readPlans, type PlanItem, type StoredPlan } from "./plans";
+import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT, ORDER_DOCTORS } from "./sql";
 
 /**
  * Off until our system can book the refill appointments and order the next rounds: a patient whose quantity was cut
@@ -16,29 +19,8 @@ import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNT
  */
 const SAVE_ENABLED: boolean = false;
 
-/** hisQuery, but a failure says that HOSxP (not our DB) could not be read. */
-async function his<T>(sql: string, params: unknown[]): Promise<T[]> {
-  try {
-    return await hisQuery<T>(sql, params);
-  } catch (err) {
-    console.error("[refill] HIS query failed", (err as { code?: string } | null)?.code ?? "unknown"); // privacy: code only
-    throw new RefillError(502, "his_unavailable", ["อ่านข้อมูลจาก HOSxP ไม่ได้ ลองใหม่อีกครั้ง"]);
-  }
-}
-
-type Line = {
-  id: string;
-  icode: string;
-  usageCode: string | null;
-  /** opitemrece.qty and opi_dispense.qty (null = no dispensing row) */
-  qty: number;
-  dispenseQty: number | null;
-  item: RefillContext["items"][number];
-};
-type Loaded = { context: RefillContext; lines: Line[] };
-type PlanItem = RefillPlan["items"][number];
-
-type Query = <T>(sql: string, params: unknown[]) => Promise<T[]>;
+type Line = OrderLine & { id: string; icode: string; item: RefillContext["items"][number] };
+type Loaded = { context: RefillContext; lines: Line[]; visit: Visit };
 
 /** `query`: the replica (hisQuery) to show the plan, the master right before booking. */
 async function openVisit(query: Query, machine: string, hn: string) {
@@ -58,10 +40,10 @@ async function drugLines(vn: string): Promise<Line[]> {
     id: string; icode: string; qty: number | string; dispenseQty: number | string | null;
     name: string; strength: string | null; units: string | null;
     usageCode: string | null; spUse: string | null; howto: string | null;
-    dose: number | string | null; frequency: string | null;
+    dose: number | string | null; frequency: string | null; doctor: string | null;
   }>(DRUG_LINES, [vn]);
   return rows.map((r) => {
-    const usage = (r.howto ?? "").replace(/\s+/g, " ").trim();
+    const usage = usageText(r.howto);
     const qty = Number(r.qty);
     // a special usage (sp_use) replaces the usage code, so the code's dose would be wrong
     const perDay = r.spUse ? null : suggestPerDay({ units: r.units, usage, dose: r.dose == null ? null : Number(r.dose), frequency: r.frequency });
@@ -69,48 +51,56 @@ async function drugLines(vn: string): Promise<Line[]> {
       id: r.id,
       icode: String(r.icode),
       usageCode: r.usageCode || null,
+      spUse: r.spUse,
+      usage,
       qty,
       dispenseQty: r.dispenseQty == null ? null : Number(r.dispenseQty),
-      item: { id: r.id, name: [r.name, r.strength].filter(Boolean).join(" "), units: r.units ?? "", usage, qty, perDay },
+      doctor: r.doctor,
+      item: { id: r.id, name: [r.name, r.strength].filter(Boolean).join(" "), units: r.units ?? "", usage, qty, perDay, inPlan: false },
     };
   });
 }
 
-/** The visit's plan, unless it was cancelled. */
-async function openPlan(vn: string): Promise<RefillPlan | null> {
-  const [plan] = await assistQuery<{ id: string; status: RefillPlan["status"]; start: string; end: string; created_by: string; booked_db: string | null }>(
-    `SELECT id, status, start_date AS start, end_date AS "end", created_by, booked_db
-     FROM refill_plans WHERE vn = $1 AND status <> 'cancelled'`,
-    [vn],
+/** The visit's own plan, the patient's unfinished plans, and the plans this visit completed. */
+const plansFor = (hn: string, vn: string) =>
+  readPlans(
+    assistQuery,
+    `p.status <> 'cancelled' AND (p.vn = $2 OR (p.hn = $1 AND (p.status <> 'completed'
+       OR EXISTS (SELECT 1 FROM refill_gives g WHERE g.plan_id = p.id AND g.vn = $2))))`,
+    [hn, vn],
   );
-  if (!plan) return null;
-  const [rounds, items] = await Promise.all([
-    assistQuery<{ due: string }>("SELECT due_date AS due FROM refill_rounds WHERE plan_id = $1 ORDER BY round_no", [plan.id]),
-    assistQuery<PlanItem>(
-      `SELECT i.order_guid AS id, i.drug_name AS name, i.units, i.usage_text AS usage, i.total_qty AS total,
-              i.per_day::float8 AS "perDay", array_agg(r.qty ORDER BY r.round_no) AS qty
-       FROM refill_plan_items i JOIN refill_round_items r ON r.item_id = i.id
-       WHERE i.plan_id = $1 GROUP BY i.id ORDER BY i.id`,
-      [plan.id],
-    ),
-  ]);
-  return { id: Number(plan.id), status: plan.status, start: plan.start, end: plan.end, dates: rounds.map((r) => r.due), createdBy: plan.created_by, bookedDb: plan.booked_db, items };
+
+/** Adds what our DB knows to what HOSxP showed. Used again after an action, without reading HOSxP again. */
+function withPlans(context: RefillContext, lines: Line[], visit: Visit, plans: StoredPlan[]): RefillContext {
+  const others = plans.filter((p) => p.vn !== visit.vn);
+  const taken = new Set(others.filter((p) => p.plan.status !== "completed").flatMap((p) => p.drugs.map((d) => d.icode)));
+  return {
+    ...context,
+    items: lines.map((l) => ({ ...l.item, inPlan: taken.has(l.icode) })),
+    plan: plans.find((p) => p.vn === visit.vn)?.plan ?? null,
+    due: others.flatMap((p) => dueOf(p, visit) ?? []),
+  };
 }
 
 async function load(machine: string, hn: string): Promise<Loaded> {
   const visit = await openVisit(his, machine, hn);
-  const [lines, booked, [until], plan] = await Promise.all([
+  const [lines, booked, [until], plans] = await Promise.all([
     drugLines(visit.vn),
     his<{ id: number | string; date: string; time: string | null; clinicCode: string; clinic: string | null; doctor: string | null }>(
       APPOINTMENTS,
       [visit.vn, visit.start],
     ),
     his<{ date: string | null }>(HOLIDAYS_UNTIL, []),
-    openPlan(visit.vn),
+    plansFor(hn, visit.vn),
   ]);
-  const last = booked.at(-1)?.date;
-  const [holidays, appointments] = await Promise.all([
+  const order: Visit = { vn: visit.vn, start: visit.start, lines, doctors: new Map() };
+  const due = plans.flatMap((p) => dueOf(p, order) ?? []);
+  const last = [...booked.map((a) => a.date), ...due.map((d) => d.plan.end)].sort().at(-1);
+  // the limit only keeps the query small: an unknown doctor gives no warning
+  const orders = due.flatMap((d) => d.items.filter((i) => i.ordered > 0).map((i) => i.id)).slice(0, 100);
+  const [holidays, doctors, appointments] = await Promise.all([
     last ? his<{ date: string }>(HOLIDAYS, [visit.start, last]) : [],
+    orders.length ? his<{ id: string; doctor: string | null }>(ORDER_DOCTORS(orders.length), orders) : [],
     Promise.all(
       booked.map(async (a) => {
         const days = await his<{ dow: number | string; total: number | string; byDoctor: number | string | null }>(
@@ -122,6 +112,7 @@ async function load(machine: string, hn: string): Promise<Loaded> {
       }),
     ),
   ]);
+  for (const d of doctors) if (d.doctor) order.doctors.set(d.id, d.doctor);
   const context: RefillContext = {
     hn,
     ...visit,
@@ -131,9 +122,10 @@ async function load(machine: string, hn: string): Promise<Loaded> {
     holidaysUntil: until?.date ?? null,
     canSave: SAVE_ENABLED,
     bookingDb: bookingDb(),
-    plan,
+    plan: null,
+    due: [],
   };
-  return { context, lines };
+  return { context: withPlans(context, lines, order, plans), lines, visit: order };
 }
 
 export async function refillContext(machine: string, hn: string): Promise<RefillContext> {
@@ -153,12 +145,18 @@ async function create(req: Extract<RefillRequest, { action: "create" }>, { conte
   });
   if (items.length !== req.items.length || new Set(req.items.map((i) => i.id)).size !== req.items.length)
     throw new RefillError(422, "drugs_changed", ["รายการยาใน HOSxP เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
+  const twice = new Set(items.filter((i, at) => items.findIndex((x) => x.line.icode === i.line.icode) !== at).map((i) => i.name));
+  if (twice.size)
+    throw new RefillError(422, "duplicate_drug", [...twice].map((name) => `${name}: เลือกซ้ำ ในแผนเดียวกันเลือกยาแต่ละตัวได้รายการเดียว`));
   const { start, holidays, holidaysUntil } = context;
   const problems = refillProblems({ start, end: appointment.date, dates: req.dates, holidays, holidaysUntil, items });
   if (problems.length) throw new RefillError(422, "invalid_plan", problems);
 
   try {
     await assistTransaction(async (db) => {
+      const query: Query = async (sql, params) => (await db.query(sql, params)).rows;
+      await lockPatient(query, context.hn);
+      await assertInNoOtherPlan(query, context.hn, context.vn, items.map((i) => ({ icode: i.line.icode, name: i.name })));
       const plan = await db.query<{ id: string }>(
         `INSERT INTO refill_plans (vn, hn, start_date, end_date, appointment_id, machine_id, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -200,7 +198,7 @@ function qtyDiffs(plan: RefillPlan, lines: Pick<Line, "id" | "qty" | "dispenseQt
 function assertNotBooked(plan: RefillPlan) {
   if (plan.status === "booking")
     throw new RefillError(409, "booking_started", ["การลงนัดของแผนนี้ยังไม่จบ กดลงนัดอีกครั้งก่อน (ระบบจะไม่เพิ่มนัดซ้ำ)"]);
-  if (plan.status === "booked")
+  if (plan.status === "booked" || plan.status === "completed")
     throw new RefillError(409, "already_booked", ["แผนนี้ลงนัดใน HOSxP แล้ว ยังแก้หรือยกเลิกจากหน้านี้ไม่ได้"]);
 }
 
@@ -233,8 +231,6 @@ async function cancel(plan: RefillPlan, { context, lines }: Loaded) {
   );
   if (rowCount !== 1) throw planChanged(); // e.g. another PC started booking meanwhile
 }
-
-const planChanged = () => new RefillError(409, "plan_changed", ["แผนนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
 
 /** Give every refill its hos_guid once and for all, before HOSxP is touched: a retry finds earlier rows by it. */
 async function refillGuids(plan: RefillPlan): Promise<Booking["refills"]> {
@@ -269,7 +265,7 @@ async function book(plan: RefillPlan, req: RefillRequest, { context }: Loaded) {
       "SELECT status, appointment_id, booked_db FROM refill_plans WHERE id = $1",
       [plan.id],
     );
-    if (now?.status === "booked") return;
+    if (now?.status === "booked" || now?.status === "completed") return;
     if (now?.status !== "verified" && now?.status !== "booking")
       throw new RefillError(409, "not_verified", ["ต้องตรวจจำนวนใน HOSxP ให้ผ่านก่อนลงนัด"]);
     if (now.status === "booking" && now.booked_db !== db)
@@ -344,11 +340,15 @@ const visitChanged = () =>
 /** Runs one action on the visit this PC has open and returns its new state. Only "book" writes to HOSxP. */
 export async function refillAction(req: RefillRequest, machineId: number): Promise<RefillContext> {
   const loaded = await load(req.machine, req.hn);
-  const { context } = loaded;
+  const { context, lines, visit } = loaded;
   if (context.vn !== req.vn || context.staff !== req.staff)
     throw visitChanged();
   if (req.action === "create") {
     await create(req, loaded, machineId);
+  } else if (req.action === "give" || req.action === "ungive") {
+    if (!context.due.some((d) => d.plan.id === req.planId)) throw planChanged();
+    if (req.action === "give") await give(req, context, visit, machineId);
+    else await ungive(req, visit, machineId);
   } else {
     const plan = context.plan;
     if (!plan || plan.id !== req.planId) throw planChanged();
@@ -356,5 +356,5 @@ export async function refillAction(req: RefillRequest, machineId: number): Promi
     else if (req.action === "cancel") await cancel(plan, loaded);
     else await book(plan, req, loaded);
   }
-  return { ...context, plan: await openPlan(context.vn) };
+  return withPlans(context, lines, visit, await plansFor(context.hn, context.vn));
 }

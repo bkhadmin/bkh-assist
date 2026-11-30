@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  RefillRequestSchema, clinicDaysFrom, daysShort, proposeDates, refillProblems, splitQty, suggestPerDay, weekdayOf,
+  RefillRequestSchema, clinicDaysFrom, daysShort, giveProblems, nextRefill, proposeDates, suggestGive, refillProblems, splitQty, suggestPerDay, weekdayOf,
 } from "../../../../../packages/shared/src/refill.ts";
 
 const [START, END] = ["2026-11-27", "2027-01-26"]; // Friday, and a Tuesday 60 days later
@@ -97,4 +97,43 @@ test("RefillRequestSchema: rejects a bad date, a fraction of a tablet and an unk
   assert.ok(!RefillRequestSchema.safeParse({ ...ok, dates: [START, "2026-02-30"] }).success);
   assert.ok(!RefillRequestSchema.safeParse({ ...ok, items: [{ id: "g", perDay: 2, qty: [50.5, 69.5] }] }).success);
   assert.ok(!RefillRequestSchema.safeParse({ ...ok, action: "write" }).success);
+});
+
+test("nextRefill: the first open round, its owed date, then the last round while drugs are left", () => {
+  const base = { dates: [START, "2026-12-15", "2027-01-05"], end: END, left: 84 };
+  const next = (given: { round: number; nextDue: string | null }[], left = 84) => nextRefill({ ...base, given, left });
+  assert.deepEqual(next([]), { round: 2, due: "2026-12-15", owed: false });
+  assert.deepEqual(next([{ round: 2, nextDue: "2026-12-18" }]), { round: 2, due: "2026-12-18", owed: true });
+  assert.deepEqual(next([{ round: 2, nextDue: "2026-12-18" }, { round: 2, nextDue: "2026-12-21" }]), { round: 2, due: "2026-12-21", owed: true });
+  assert.deepEqual(next([{ round: 2, nextDue: "2026-12-18" }, { round: 2, nextDue: null }]), { round: 3, due: "2027-01-05", owed: false });
+  assert.deepEqual(next([{ round: 2, nextDue: null }, { round: 3, nextDue: null }], 5), { round: 3, due: END, owed: true });
+  assert.equal(next([{ round: 2, nextDue: null }], 0), null);
+});
+
+test("suggestGive: lasts to the next round and corrects earlier differences; the last round gives the rest", () => {
+  const p = { start: START, dates: [START, "2026-12-15", "2027-01-05"], total: 120, perDay: 2 };
+  assert.equal(suggestGive({ ...p, round: 2, given: 36 }), 42); // as planned: 18 days given, 21 days to go
+  assert.equal(suggestGive({ ...p, round: 2, given: 30 }), 48); // less was given before
+  assert.equal(suggestGive({ ...p, round: 2, given: 90 }), 0); // enough already
+  assert.equal(suggestGive({ ...p, round: 3, given: 78 }), 42);
+  assert.equal(suggestGive({ ...p, round: 3, given: 130 }), 0);
+  assert.equal(suggestGive({ ...p, total: 50, round: 2, given: 36 }), 14); // never more than is left
+});
+
+test("giveProblems: any quantity up to what is left, another usage goes back to the doctor, owed dates are checked", () => {
+  const item = { name: "ยา A", left: 84, ordered: 42, problem: null };
+  const give = { today: "2026-12-14", end: END, nextDue: null, holidays: ["2026-12-31"], holidaysUntil: "2027-12-31", items: [item] };
+  assert.deepEqual(giveProblems(give), []);
+  assert.deepEqual(giveProblems({ ...give, items: [{ ...item, ordered: 10 }], nextDue: "2026-12-21" }), []);
+  assert.deepEqual(giveProblems({ ...give, items: [item, { ...item, name: "ยา B", ordered: 0, problem: "ไม่เกี่ยว" }] }), []);
+  const says = (patch: object, re: RegExp) => assert.match(giveProblems({ ...give, ...patch }).join("\n"), re);
+  says({ items: [{ ...item, ordered: 0 }] }, /ยังไม่พบยา/);
+  says({ items: [{ ...item, ordered: 85 }] }, /เกินจำนวนคงเหลือ 84/);
+  says({ items: [{ ...item, problem: "วิธีใช้ไม่ตรงกับแผน" }] }, /ยา A: วิธีใช้ไม่ตรงกับแผน/);
+  says({ nextDue: "" }, /ใส่วันที่/);
+  says({ nextDue: "2026-12-14" }, /หลังวันนี้/);
+  says({ nextDue: "2027-01-27" }, /ไม่เกินวันนัดพบแพทย์/);
+  says({ nextDue: "2026-12-31" }, /วันหยุด/);
+  says({ nextDue: "2026-12-21", holidaysUntil: null }, /ยังไม่ได้กรอกวันหยุด/);
+  says({ nextDue: "2026-12-21", items: [{ ...item, ordered: 84 }] }, /ไม่มียาค้าง/);
 });

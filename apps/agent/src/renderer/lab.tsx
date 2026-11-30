@@ -1,15 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { RduHit } from "@bkh/shared";
-import type { AlertOpportunity, LabView, Panel, RefillCommand, RefillResult } from "../shared/alert-state";
+import type { AlertOpportunity, LabView, Panel, RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 import { daysAgo, thaiDate } from "./dates";
 import { baht, priceSum } from "./money";
 import { Refill } from "./refill";
+import { RefillDueList } from "./refill-list";
+import { RefillNoticePanel } from "./refill-notice";
 import "./lab.css";
 
 declare global {
   interface Window {
-    bkhLab: { onView(cb: (v: LabView) => void): void; close(): void; ack(): void; setServicePoint(code: string): void; setServerUrl(url: string): void; refill(cmd: RefillCommand | null): Promise<RefillResult>; };
+    bkhLab: { onView(cb: (v: LabView) => void): void; close(): void; ack(): void; setServicePoint(code: string): void; setServerUrl(url: string): void; refill(cmd: RefillCommand | null): Promise<RefillResult>; refillList(cmd: RefillContactCommand | null): Promise<RefillListResult>; };
   }
 }
 
@@ -386,6 +388,8 @@ const PANELS: Record<Exclude<LabView["panel"], "warn">, { title: string; foot: s
   authen: { title: "ปิดสิทธิ · สปสช.", foot: "ดูจาก visit ล่าสุดของคนไข้ (การปิดสิทธิใน HOSxP: nhso_confirm_privilege)" },
   opps: { title: "PPFS · บริการ PP ที่ให้ได้", foot: "รายการที่เข้าเกณฑ์อยู่ด้านบน (สีเขียว) รายการอื่นที่ตั้งไว้แสดงเป็นสีจาง · ประเมินจาก visit ล่าสุด ตามรายการที่ admin เปิดไว้ใน module ของเครื่องนี้" },
   refill: { title: "Refill · แบ่งจ่ายยาเป็นงวด", foot: "วันนัดเลี่ยงวันหยุดใน HOSxP และใช้วันออกคลินิกจากประวัตินัด 180 วัน · งวดสุดท้ายได้ยาที่เหลือทั้งหมด · ระบบไม่แก้รายการยาใน HOSxP" },
+  refillNotice: { title: "Refill · ยาที่ยังจ่ายไม่ครบ", foot: "ดูอย่างเดียว · ห้องยาเป็นผู้บันทึกการจ่าย · มีข้อสงสัยให้สอบถามห้องยา" },
+  refillList: { title: "นัด refill ที่ต้องติดตาม", foot: "นัดที่ถึงกำหนดตามจำนวนวันที่ admin ตั้งไว้ ที่เลยกำหนดแล้ว และแผนก่อนวันนี้ที่ยังไม่ได้ลงนัด · แสดงเฉพาะ HN" },
   ppb: { title: "PPB · ผลงานพื้นฐานที่ยังไม่ได้บันทึกปีงบนี้", foot: "บริการพื้นฐานที่ต้องบันทึกปีละครั้ง (นับเป็นผลงาน PPB) · ประเมินจากปีงบประมาณปัจจุบัน" },
 };
 
@@ -409,7 +413,7 @@ function Lab() {
           {v.panel === "save" ? (
             v.save && v.save.kind !== "error" && v.save.hn && <p className="sub">HN {v.save.hn}{v.save.name ? ` · ${v.save.name}` : ""}</p>
           ) : (
-            v.panel !== "settings" && <p className="sub">HN {v.hn}</p>
+            v.panel !== "settings" && v.panel !== "refillList" && <p className="sub">HN {v.hn}</p>
           )}
         </div>
         {v.panel === "settings" && v.version && <span className="ver">เวอร์ชัน {v.version}</span>}
@@ -424,7 +428,11 @@ function Lab() {
           <Rdu rdu={v.rdu} />
         ) : v.panel === "refill" ? (
           <Refill key={v.hn} />
-        ) : v.panel === "authen" ? (
+        ) : v.panel === "refillNotice" ? (
+          <RefillNoticePanel notices={v.notices} />
+        ) : v.panel === "refillList" ? (
+          <RefillDueList />
+        ) :v.panel === "authen" ? (
           <Authen authen={v.authen} />
         ) : v.panel === "settings" ? (
           <>

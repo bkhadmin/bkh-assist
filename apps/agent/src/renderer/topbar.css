@@ -47,6 +47,12 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 }
 .light.amber { background: #ffc233; animation: blink 0.6s ease-in-out 10; }
 .lab .count.amber { color: #3a2400; background: #ffc233; }
+.lab .count.none { background: rgba(255, 255, 255, 0.18); }
+/* refill notices are not known (yet): neutral, but never silent */
+.unknown {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; border: 1px dashed rgba(255, 255, 255, 0.6); cursor: help;
+}
 @keyframes blink { 50% { opacity: 0.15; } }
 .tab-icon { flex: none; display: block; }
 
@@ -104,7 +110,13 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
 .collect .sum, .ofc .sum { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* patient name after the HN */
-.hn .name { margin-left: 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; display: inline-block; vertical-align: bottom; }
+/* on a narrow screen the name gets shorter (never a 9-digit HN) and prices go: not the refill notice or the buttons at the right */
+.hn { display: flex; align-items: center; gap: 4px; min-width: 106px; overflow: hidden; }
+@media (max-width: 1400px) {
+  .bar { gap: 6px; }
+  .collect .sum, .ofc .sum { display: none; }
+}
+.hn .name { margin-left: 4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; line-height: 1.5; }
 
 /* latest save check (right after the HN): the only place save results show; click opens the large panel */
 .save {
