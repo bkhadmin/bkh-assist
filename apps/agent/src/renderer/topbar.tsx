@@ -76,7 +76,7 @@ function SaveBadge({ save: c, screenHn, active, onClick }: { save: SaveCheck; sc
 }
 
 function Topbar() {
-  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
+  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     window.bkhTop.onStatus(setS);
@@ -166,6 +166,16 @@ function Topbar() {
           <span key={`${s.hn}-${rduTone}-${rduHits.length}`} className={`light ${rduTone}`} />
           RDU
           {rduHits.length > 0 && <span className="count amber">{rduHits.length}</span>}
+        </button>
+      )}
+      {s.hn && s.refill && (
+        <button
+          className={`lab ${s.panel === "refill" ? "active" : ""}`}
+          title="แบ่งจ่ายยาเป็นงวด (refill) ของ visit ที่เปิดอยู่ใน HOSxP"
+          aria-expanded={s.panel === "refill"}
+          onClick={() => togglePanel("refill")}
+        >
+          Refill
         </button>
       )}
       <span className="grow" />

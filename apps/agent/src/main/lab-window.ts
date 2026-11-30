@@ -4,10 +4,10 @@
  */
 import { BrowserWindow, ipcMain, screen } from "electron";
 import { join } from "node:path";
-import type { LabView, Panel } from "../shared/alert-state";
+import type { LabView, Panel, RefillCommand, RefillResult } from "../shared/alert-state";
 
 /** DIP, including the transparent shadow margin. */
-const SIZES: Record<Panel, { width: number; height: number }> = { save: { width: 760, height: 560 }, rlu: { width: 760, height: 560 }, opps: { width: 760, height: 560 }, ppb: { width: 760, height: 560 }, rdu: { width: 760, height: 560 }, warn: { width: 600, height: 400 }, authen: { width: 480, height: 320 }, settings: { width: 520, height: 540 }, ofc: { width: 560, height: 440 } };
+const SIZES: Record<Panel, { width: number; height: number }> = { save: { width: 760, height: 560 }, rlu: { width: 760, height: 560 }, opps: { width: 760, height: 560 }, ppb: { width: 760, height: 560 }, rdu: { width: 760, height: 560 }, warn: { width: 600, height: 400 }, authen: { width: 480, height: 320 }, settings: { width: 520, height: 540 }, ofc: { width: 560, height: 440 }, refill: { width: 1080, height: 700 } };
 
 export class LabWindow {
   private win: BrowserWindow | null = null;
@@ -15,7 +15,12 @@ export class LabWindow {
   private panel: Panel | null = null;
 
   /** onClosed: the window is gone (✕, Esc or closed by the agent) */
-  constructor(private onClosed: () => void, onServicePoint?: (code: string) => void, onAck?: () => void, onServerUrl?: (url: string) => void) {
+  constructor(private onClosed: () => void, onServicePoint?: (code: string) => void, onAck?: () => void, onServerUrl?: (url: string) => void, onRefill?: (cmd: RefillCommand | null) => Promise<RefillResult>) {
+    // a handler can be registered once: only the window that has the refill panel does
+    if (onRefill)
+      ipcMain.handle("lab:refill", (e, cmd: RefillCommand | null): Promise<RefillResult> | RefillResult =>
+        this.win && e.sender === this.win.webContents ? onRefill(cmd) : { ok: false, messages: ["หน้าต่างนี้ปิดไปแล้ว"] },
+      );
     ipcMain.on("lab:server-url", (e, url: unknown) => {
       if (this.win && e.sender === this.win.webContents && typeof url === "string" && url.length <= 300) onServerUrl?.(url);
     });
@@ -92,9 +97,11 @@ export class LabWindow {
     if (win) void this.ready.then(() => !win.isDestroyed() && win.webContents.send("lab:view", view));
   }
 
-  capture() {
+  /** before: demo only, script run in the page first (e.g. to tick a box) */
+  capture(before?: string) {
     const win = this.win!;
     return this.ready.then(async () => {
+      if (before) await win.webContents.executeJavaScript(`${before}; 0`);
       // an offscreen window keeps its first frame after setBounds: force a fresh paint
       win.webContents.invalidate();
       await new Promise((r) => setTimeout(r, 200));
