@@ -1,30 +1,20 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import {
   clinicDaysFrom, refillProblems, suggestPerDay,
   type RefillContext, type RefillPlan, type RefillRequest,
 } from "@bkh/shared";
 import { assistExecute, assistQuery, assistTransaction } from "@/lib/assist";
 import { hisQuery } from "@/lib/his";
-import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT } from "./sql";
+import { CommitUnknown, RefillError, bookAll, findBooked, type Booking } from "./booking";
+import { bookingDb, withHisWriter } from "./his-writer";
+import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT } from "./sql";
 
 /**
  * Off until our system can book the refill appointments and order the next rounds: a patient whose quantity was cut
  * without them would not get the rest. Turning it on needs only a web deploy (the agent follows `canSave`).
  */
 const SAVE_ENABLED: boolean = false;
-
-/** A refusal the pharmacist must see: `messages` are Thai and shown as is. */
-export class RefillError extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly messages: string[];
-  constructor(status: number, code: string, messages: string[]) {
-    super(code);
-    this.status = status;
-    this.code = code;
-    this.messages = messages;
-  }
-}
 
 /** hisQuery, but a failure says that HOSxP (not our DB) could not be read. */
 async function his<T>(sql: string, params: unknown[]): Promise<T[]> {
@@ -48,8 +38,11 @@ type Line = {
 type Loaded = { context: RefillContext; lines: Line[] };
 type PlanItem = RefillPlan["items"][number];
 
-async function openVisit(machine: string, hn: string) {
-  const rows = await his<{ vn: string; staff: string | null; start: string; online: number | string }>(OPEN_VISIT, [machine, hn]);
+type Query = <T>(sql: string, params: unknown[]) => Promise<T[]>;
+
+/** `query`: the replica (hisQuery) to show the plan, the master right before booking. */
+async function openVisit(query: Query, machine: string, hn: string) {
+  const rows = await query<{ vn: string; staff: string | null; start: string; online: number | string }>(OPEN_VISIT, [machine, hn]);
   if (rows.length === 0)
     throw new RefillError(409, "visit_not_open", ["ไม่พบว่าเครื่องนี้เปิด visit ของคนไข้นี้อยู่ใน HOSxP", "เปิดหน้าจ่ายยาของคนไข้ค้างไว้ รอสักครู่ แล้วลองใหม่"]);
   if (rows.length > 1)
@@ -85,8 +78,8 @@ async function drugLines(vn: string): Promise<Line[]> {
 
 /** The visit's plan, unless it was cancelled. */
 async function openPlan(vn: string): Promise<RefillPlan | null> {
-  const [plan] = await assistQuery<{ id: string; status: RefillPlan["status"]; start: string; end: string; created_by: string }>(
-    `SELECT id, status, start_date AS start, end_date AS "end", created_by
+  const [plan] = await assistQuery<{ id: string; status: RefillPlan["status"]; start: string; end: string; created_by: string; booked_db: string | null }>(
+    `SELECT id, status, start_date AS start, end_date AS "end", created_by, booked_db
      FROM refill_plans WHERE vn = $1 AND status <> 'cancelled'`,
     [vn],
   );
@@ -101,11 +94,11 @@ async function openPlan(vn: string): Promise<RefillPlan | null> {
       [plan.id],
     ),
   ]);
-  return { id: Number(plan.id), status: plan.status, start: plan.start, end: plan.end, dates: rounds.map((r) => r.due), createdBy: plan.created_by, items };
+  return { id: Number(plan.id), status: plan.status, start: plan.start, end: plan.end, dates: rounds.map((r) => r.due), createdBy: plan.created_by, bookedDb: plan.booked_db, items };
 }
 
 async function load(machine: string, hn: string): Promise<Loaded> {
-  const visit = await openVisit(machine, hn);
+  const visit = await openVisit(his, machine, hn);
   const [lines, booked, [until], plan] = await Promise.all([
     drugLines(visit.vn),
     his<{ id: number | string; date: string; time: string | null; clinicCode: string; clinic: string | null; doctor: string | null }>(
@@ -137,6 +130,7 @@ async function load(machine: string, hn: string): Promise<Loaded> {
     holidays: holidays.map((h) => h.date),
     holidaysUntil: until?.date ?? null,
     canSave: SAVE_ENABLED,
+    bookingDb: bookingDb(),
     plan,
   };
   return { context, lines };
@@ -193,7 +187,7 @@ async function create(req: Extract<RefillRequest, { action: "create" }>, { conte
 }
 
 /** Drugs whose quantity in HOSxP (the order line, or its dispensing row) is not `want`, as Thai messages. */
-function qtyDiffs(plan: RefillPlan, lines: Line[], want: (i: PlanItem) => number, opts: { removedIsFine: boolean }): string[] {
+function qtyDiffs(plan: RefillPlan, lines: Pick<Line, "id" | "qty" | "dispenseQty">[], want: (i: PlanItem) => number, opts: { removedIsFine: boolean }): string[] {
   return plan.items.flatMap((i) => {
     const line = lines.find((l) => l.id === i.id);
     if (!line) return opts.removedIsFine ? [] : [`${i.name}: ไม่พบรายการนี้ใน HOSxP แล้ว`];
@@ -202,7 +196,16 @@ function qtyDiffs(plan: RefillPlan, lines: Line[], want: (i: PlanItem) => number
   });
 }
 
+/** Once booking has started, the plan and HOSxP's appointments must not drift apart. */
+function assertNotBooked(plan: RefillPlan) {
+  if (plan.status === "booking")
+    throw new RefillError(409, "booking_started", ["การลงนัดของแผนนี้ยังไม่จบ กดลงนัดอีกครั้งก่อน (ระบบจะไม่เพิ่มนัดซ้ำ)"]);
+  if (plan.status === "booked")
+    throw new RefillError(409, "already_booked", ["แผนนี้ลงนัดใน HOSxP แล้ว ยังแก้หรือยกเลิกจากหน้านี้ไม่ได้"]);
+}
+
 async function verify(plan: RefillPlan, { context, lines }: Loaded) {
+  assertNotBooked(plan);
   const diffs = qtyDiffs(plan, lines, (i) => i.qty[0], { removedIsFine: false });
   if (diffs.length) {
     // a verified plan whose quantity was changed again must not stay verified
@@ -213,34 +216,145 @@ async function verify(plan: RefillPlan, { context, lines }: Loaded) {
     throw new RefillError(422, "qty_mismatch", [...diffs, "แก้ใน HOSxP แล้วกดบันทึก รอสักครู่ แล้วกดตรวจอีกครั้ง"]);
   }
   await assistExecute(
-    "UPDATE refill_plans SET status = 'verified', verified_by = $2, verified_at = now() WHERE id = $1 AND status <> 'cancelled'",
+    "UPDATE refill_plans SET status = 'verified', verified_by = $2, verified_at = now() WHERE id = $1 AND status IN ('draft', 'verified')",
     [plan.id, context.staff],
   );
 }
 
 /** Only with the original quantities back in HOSxP: otherwise the patient would silently lose the later rounds. */
 async function cancel(plan: RefillPlan, { context, lines }: Loaded) {
+  assertNotBooked(plan);
   const diffs = qtyDiffs(plan, lines, (i) => i.total, { removedIsFine: true });
   if (diffs.length)
     throw new RefillError(422, "qty_not_restored", ["คืนจำนวนเดิมใน HOSxP แล้วกดบันทึกก่อน จึงจะยกเลิกแผนได้", ...diffs]);
-  await assistExecute(
-    "UPDATE refill_plans SET status = 'cancelled', cancelled_by = $2, cancelled_at = now() WHERE id = $1 AND status <> 'cancelled'",
+  const { rowCount } = await assistExecute(
+    "UPDATE refill_plans SET status = 'cancelled', cancelled_by = $2, cancelled_at = now() WHERE id = $1 AND status IN ('draft', 'verified')",
     [plan.id, context.staff],
+  );
+  if (rowCount !== 1) throw planChanged(); // e.g. another PC started booking meanwhile
+}
+
+const planChanged = () => new RefillError(409, "plan_changed", ["แผนนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
+
+/** Give every refill its hos_guid once and for all, before HOSxP is touched: a retry finds earlier rows by it. */
+async function refillGuids(plan: RefillPlan): Promise<Booking["refills"]> {
+  for (let round = 2; round <= plan.dates.length; round++)
+    await assistExecute("UPDATE refill_rounds SET hos_guid = $3 WHERE plan_id = $1 AND round_no = $2 AND hos_guid IS NULL", [
+      plan.id, round, `{${randomUUID().toUpperCase()}}`,
+    ]);
+  return assistQuery<Booking["refills"][number]>(
+    "SELECT round_no AS round, due_date AS date, hos_guid AS guid FROM refill_rounds WHERE plan_id = $1 AND round_no > 1 ORDER BY round_no",
+    [plan.id],
   );
 }
 
-/** Runs one action on the visit this PC has open and returns its new state. Reads HOSxP only; writes our DB only. */
+/**
+ * Book the plan's refills in HOSxP. Safe to run again after any failure:
+ * - one attempt at a time per plan (withHisWriter's lock), and every attempt first looks for the plan's own rows
+ * - "booking" is stored before the first insert and goes back to "verified" only when nothing was booked, so a plan
+ *   whose result is unknown can be neither cancelled nor booked twice
+ */
+async function book(plan: RefillPlan, req: RefillRequest, { context }: Loaded) {
+  const db = bookingDb();
+  if (!db) throw new RefillError(403, "booking_disabled", ["ยังไม่เปิดให้ลงนัด refill ใน HOSxP"]);
+  await withHisWriter(plan.id, async (w) => {
+    /** Reads on the master before anything is written: a failure is HOSxP's, and nothing is known to have changed. */
+    const read: Query = (sql, params) =>
+      w.query<never>(sql, params).catch((err: { code?: string }) => {
+        console.error("[refill] HIS master read failed", err.code ?? "unknown"); // privacy: code only
+        throw new RefillError(502, "writer_unavailable", ["อ่านข้อมูลจาก HOSxP เครื่องหลักไม่ได้ ลองใหม่อีกครั้ง"]);
+      });
+    // read again inside the lock: an earlier attempt may just have finished
+    const [now] = await assistQuery<{ status: string; appointment_id: number; booked_db: string | null }>(
+      "SELECT status, appointment_id, booked_db FROM refill_plans WHERE id = $1",
+      [plan.id],
+    );
+    if (now?.status === "booked") return;
+    if (now?.status !== "verified" && now?.status !== "booking")
+      throw new RefillError(409, "not_verified", ["ต้องตรวจจำนวนใน HOSxP ให้ผ่านก่อนลงนัด"]);
+    if (now.status === "booking" && now.booked_db !== db)
+      throw new RefillError(409, "other_database", ["แผนนี้เริ่มลงนัดไว้ในฐานข้อมูลอื่น กรุณาแจ้งผู้ดูแลระบบ"]);
+    const booking: Booking = {
+      vn: context.vn, hn: context.hn, staff: context.staff, end: plan.end, rounds: plan.dates.length,
+      appointmentId: Number(now.appointment_id),
+      refills: await refillGuids(plan),
+    };
+    const backToVerified = () =>
+      assistExecute(
+        "UPDATE refill_plans SET status = 'verified', booked_db = NULL, booked_by = NULL WHERE id = $1 AND status = 'booking'",
+        [plan.id],
+      );
+
+    let ids = await findBooked({ ...w, query: (sql, params = []) => read(sql, params) }, booking);
+    if (!ids) {
+      if (now.status === "booking") await backToVerified(); // the earlier attempt booked nothing
+      // everything is checked once more on the master: what the replica showed may be behind
+      const visit = await openVisit(read, req.machine, req.hn);
+      if (visit.vn !== req.vn || visit.staff !== req.staff) throw visitChanged();
+      const lines = await read<{ id: string; qty: number | string; dispenseQty: number | string | null }>(DRUG_QTY, [visit.vn]);
+      const diffs = qtyDiffs(
+        plan,
+        lines.map((l) => ({ id: l.id, qty: Number(l.qty), dispenseQty: l.dispenseQty == null ? null : Number(l.dispenseQty) })),
+        (i) => i.qty[0],
+        { removedIsFine: false },
+      );
+      if (diffs.length) throw new RefillError(422, "qty_mismatch", ["จำนวนใน HOSxP เปลี่ยนไป จึงยังไม่ได้ลงนัด", ...diffs]);
+      const [{ today }] = await read<{ today: string }>("SELECT CURDATE() AS today", []);
+      if (plan.dates[1] <= today) throw new RefillError(422, "date_passed", ["วันนัดงวดที่ 2 ถึงกำหนดหรือผ่านไปแล้ว จึงลงนัดตามแผนนี้ไม่ได้"]);
+      const { holidays, holidaysUntil } = context; // may have changed since the plan was saved
+      const problems = refillProblems({ ...plan, holidays, holidaysUntil });
+      if (problems.length) throw new RefillError(422, "invalid_plan", ["แผนนี้ใช้ลงนัดไม่ได้แล้ว", ...problems]);
+
+      const { rowCount } = await assistExecute(
+        "UPDATE refill_plans SET status = 'booking', booked_db = $2, booked_by = $3 WHERE id = $1 AND status = 'verified'",
+        [plan.id, db, context.staff],
+      );
+      if (rowCount !== 1) throw planChanged(); // cancelled or put back to draft meanwhile
+      try {
+        ids = await bookAll(w, booking);
+      } catch (err) {
+        if (err instanceof CommitUnknown)
+          throw new RefillError(502, "booking_unknown", [
+            "ไม่ได้รับคำยืนยันจาก HOSxP ว่าลงนัดสำเร็จหรือไม่",
+            "กดลงนัดอีกครั้ง ระบบจะตรวจก่อนและไม่เพิ่มนัดซ้ำ ระหว่างนี้อย่าเพิ่งลงนัด refill เองใน HOSxP",
+          ]);
+        await backToVerified();
+        if (err instanceof RefillError) throw err;
+        console.error("[refill] booking failed", (err as { code?: string } | null)?.code ?? "unknown"); // privacy: code only
+        throw new RefillError(502, "booking_failed", ["ลงนัดใน HOSxP ไม่สำเร็จ ไม่มีนัดถูกเพิ่ม ลองใหม่อีกครั้ง"]);
+      }
+    }
+
+    const booked = ids;
+    await assistTransaction(async (pg) => {
+      for (const [i, r] of booking.refills.entries())
+        await pg.query("UPDATE refill_rounds SET oapp_id = $3 WHERE plan_id = $1 AND round_no = $2", [plan.id, r.round, booked[i]]);
+      await pg.query(
+        `UPDATE refill_plans SET status = 'booked', booked_at = now(), booked_db = $2, booked_by = COALESCE(booked_by, $3)
+         WHERE id = $1 AND status IN ('booking', 'verified')`,
+        [plan.id, db, context.staff],
+      );
+    });
+  });
+}
+
+const visitChanged = () =>
+  new RefillError(409, "visit_changed", ["visit หรือผู้ใช้ HOSxP ของเครื่องนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
+
+/** Runs one action on the visit this PC has open and returns its new state. Only "book" writes to HOSxP. */
 export async function refillAction(req: RefillRequest, machineId: number): Promise<RefillContext> {
   const loaded = await load(req.machine, req.hn);
   const { context } = loaded;
   if (context.vn !== req.vn || context.staff !== req.staff)
-    throw new RefillError(409, "visit_changed", ["visit หรือผู้ใช้ HOSxP ของเครื่องนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
+    throw visitChanged();
   if (req.action === "create") {
     await create(req, loaded, machineId);
   } else {
     const plan = context.plan;
-    if (!plan || plan.id !== req.planId) throw new RefillError(409, "plan_changed", ["แผนนี้เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่"]);
-    await (req.action === "verify" ? verify : cancel)(plan, loaded);
+    if (!plan || plan.id !== req.planId) throw planChanged();
+    if (req.action === "verify") await verify(plan, loaded);
+    else if (req.action === "cancel") await cancel(plan, loaded);
+    else await book(plan, req, loaded);
   }
   return { ...context, plan: await openPlan(context.vn) };
 }

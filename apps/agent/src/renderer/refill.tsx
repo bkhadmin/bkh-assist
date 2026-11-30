@@ -212,16 +212,29 @@ function NewPlan({ ctx, busy, run }: { ctx: RefillContext; busy: boolean; run: R
   );
 }
 
-/** A saved plan: change the quantities in HOSxP, then have them checked here. */
+/** A saved plan: change the quantities in HOSxP, have them checked here, then book the refills. */
 function SavedPlan({ ctx, plan, busy, run }: { ctx: RefillContext; plan: RefillPlan; busy: boolean; run: Run }) {
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<"cancel" | "book" | null>(null);
   const who = { vn: ctx.vn, staff: ctx.staff, planId: plan.id };
-  const done = plan.status === "verified";
+  const { status } = plan;
+  const started = status === "booking" || status === "booked";
+  const refills = plan.dates.slice(1);
+  const db = started ? plan.bookedDb : ctx.bookingDb;
+  const canBook = (status === "verified" || status === "booking") && ctx.bookingDb != null;
+  const [tone, mark, text] =
+    status === "booked" ? ["green", "✓", `ลงนัด refill ${refills.length} นัดใน HOSxP แล้ว`]
+    : status === "booking" ? ["red", "!", "ยังไม่รู้ผลการลงนัด กดลงนัดอีกครั้ง ระบบจะตรวจก่อนและไม่เพิ่มนัดซ้ำ"]
+    : status === "verified" ? ["green", "✓", `จำนวนยาใน HOSxP ตรงกับงวดที่ 1 แล้ว${canBook ? " ขั้นต่อไปคือลงนัด" : ""}`]
+    : ["amber", "!", "แก้จำนวนยาใน HOSxP ให้เท่ากับงวดที่ 1 แล้วกดบันทึกใน HOSxP"];
+  const act = (action: "verify" | "book" | "cancel") => {
+    setConfirming(null);
+    run({ action, ...who });
+  };
   return (
     <div className="refill">
-      <p className={`summary big ${done ? "green" : "amber"}`}>
-        <span className="dot">{done ? "✓" : "!"}</span>
-        {done ? "จำนวนยาใน HOSxP ตรงกับงวดที่ 1 แล้ว" : "แก้จำนวนยาใน HOSxP ให้เท่ากับงวดที่ 1 แล้วกดบันทึกใน HOSxP"}
+      <p className={`summary big ${tone}`}>
+        <span className="dot">{mark}</span>
+        {text}
       </p>
       <table className="refill-table">
         <thead>
@@ -254,24 +267,47 @@ function SavedPlan({ ctx, plan, busy, run }: { ctx: RefillContext; plan: RefillP
       </table>
       <p className="refill-next">
         นัดพบแพทย์ {dayLabel(plan.end)} · บันทึกแผนโดย {plan.createdBy}
-        <br />
-        <b>ระบบยังไม่ได้ลงนัด refill ใน HOSxP</b> (ยังไม่เปิดใช้ส่วนนี้)
+        {!started && (
+          <>
+            <br />
+            <b>ระบบยังไม่ได้ลงนัด refill ใน HOSxP</b>
+            {!ctx.bookingDb && " (ยังไม่เปิดใช้ส่วนนี้)"}
+          </>
+        )}
       </p>
+      {db === "hosxp_train" && <Notes tone="amber" lines={[`ฐานทดสอบ ${db}: นัดจะไม่อยู่ในฐานจริง ห้ามใช้กับคนไข้จริง`]} />}
       <div className="actions">
-        {confirming ? (
+        {confirming === "cancel" ? (
           <>
             <span className="muted">ต้องคืนจำนวนเดิมใน HOSxP และบันทึกก่อน จึงจะยกเลิกได้</span>
-            <button type="button" className="plain" disabled={busy} onClick={() => setConfirming(false)}>ไม่ยกเลิก</button>
-            <button type="button" className="plain danger" disabled={busy} onClick={() => { setConfirming(false); run({ action: "cancel", ...who }); }}>
-              ยืนยันยกเลิกแผน
+            <button type="button" className="plain" disabled={busy} onClick={() => setConfirming(null)}>ไม่ยกเลิก</button>
+            <button type="button" className="plain danger" disabled={busy} onClick={() => act("cancel")}>ยืนยันยกเลิกแผน</button>
+          </>
+        ) : confirming === "book" ? (
+          <>
+            <span className="muted">
+              ลงนัดในฐาน {ctx.bookingDb}: {refills.map(dayLabel).join(", ")} · ผู้ลงนัด {ctx.staff}
+            </span>
+            <button type="button" className="plain" disabled={busy} onClick={() => setConfirming(null)}>ยังไม่ลงนัด</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => act("book")}>
+              ยืนยันลงนัด {refills.length} นัด
             </button>
           </>
         ) : (
           <>
-            <button type="button" className="plain danger" disabled={busy} onClick={() => setConfirming(true)}>ยกเลิกแผน</button>
-            <button type="button" className="primary" disabled={busy} onClick={() => run({ action: "verify", ...who })}>
-              {busy ? "กำลังตรวจ…" : done ? "ตรวจอีกครั้ง" : "ตรวจจำนวนใน HOSxP"}
-            </button>
+            {!started && (
+              <>
+                <button type="button" className="plain danger" disabled={busy} onClick={() => setConfirming("cancel")}>ยกเลิกแผน</button>
+                <button type="button" className={canBook ? "plain" : "primary"} disabled={busy} onClick={() => act("verify")}>
+                  {busy ? "กำลังตรวจ…" : status === "verified" ? "ตรวจอีกครั้ง" : "ตรวจจำนวนใน HOSxP"}
+                </button>
+              </>
+            )}
+            {canBook && (
+              <button type="button" className="primary" disabled={busy} onClick={() => setConfirming("book")}>
+                {busy ? "กำลังทำงาน…" : status === "booking" ? "ลงนัดอีกครั้ง" : "ลงนัด refill"}
+              </button>
+            )}
           </>
         )}
       </div>

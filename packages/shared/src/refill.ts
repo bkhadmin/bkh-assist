@@ -163,8 +163,13 @@ const Login = z.string().trim().min(1).max(100);
 /** A saved plan. `items[].qty[i]` and `dates[i]` belong to round i + 1. */
 export const RefillPlanSchema = z.object({
   id: z.number().int(),
-  /** draft = saved, HOSxP's qty not checked yet; verified = HOSxP has round 1's qty */
-  status: z.enum(["draft", "verified"]),
+  /**
+   * draft = saved, HOSxP's qty not checked yet; verified = HOSxP has round 1's qty; booking = an attempt to book
+   * started and its result is not known (book again: nothing is booked twice); booked = the refills are in HOSxP
+   */
+  status: z.enum(["draft", "verified", "booking", "booked"]),
+  /** HOSxP database the refills were booked in (not the live one while testing); null = not booked */
+  bookedDb: z.string().nullable().default(null),
   start: Ymd,
   end: Ymd,
   dates: z.array(Ymd),
@@ -196,6 +201,8 @@ export const RefillContextSchema = z.object({
   holidaysUntil: Ymd.nullable(),
   /** false = preview only: the server refuses to save a plan */
   canSave: z.boolean(),
+  /** HOSxP database that refills would be booked in; null = booking is off */
+  bookingDb: z.string().nullable().default(null),
   plan: RefillPlanSchema.nullable(),
 });
 export type RefillContext = z.infer<typeof RefillContextSchema>;
@@ -220,6 +227,7 @@ export const RefillRequestSchema = z.discriminatedUnion("action", [
       .max(50),
   }),
   z.object({ ...Base, action: z.literal("verify"), planId: z.number().int().positive() }),
+  z.object({ ...Base, action: z.literal("book"), planId: z.number().int().positive() }),
   z.object({ ...Base, action: z.literal("cancel"), planId: z.number().int().positive() }),
 ]);
 export type RefillRequest = z.infer<typeof RefillRequestSchema>;
