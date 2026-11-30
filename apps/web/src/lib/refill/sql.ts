@@ -29,6 +29,11 @@ export const DRUG_LINES = `SELECT o.hos_guid AS id, o.icode, o.qty, d.qty AS dis
   WHERE o.vn = ? AND o.qty > 0
   ORDER BY o.item_no, o.icode`;
 
+/** Only the quantities of DRUG_LINES, read again on the master right before booking (a replica may be behind). */
+export const DRUG_QTY = `SELECT o.hos_guid AS id, o.qty, d.qty AS dispenseQty
+  FROM opitemrece o LEFT JOIN opi_dispense d ON d.hos_guid = o.hos_guid
+  WHERE o.vn = ?`;
+
 /** Appointments made in this visit and still waiting (status 1) after the visit day. EXPLAIN: ref oapp.ix_vn. */
 export const APPOINTMENTS = `SELECT a.oapp_id AS id, a.nextdate AS date, TIME_FORMAT(a.nexttime, '%H:%i') AS time,
     a.clinic AS clinicCode, c.name AS clinic, a.doctor

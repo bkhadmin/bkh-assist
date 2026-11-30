@@ -152,6 +152,7 @@ async function runDemo(cfg: AgentConfig) {
         { id: "c", name: "PARACETAMOL TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด ทุก 4-6 ชั่วโมง เวลาปวด", qty: 20, perDay: null },
       ],
       canSave: false,
+      bookingDb: null,
       plan: null,
     };
     let refillAnswer = refillDemo;
@@ -188,10 +189,10 @@ async function runDemo(cfg: AgentConfig) {
     writeFileSync(join(SHOT_DIR, "0-refill.png"), (await lab.capture("document.querySelectorAll('.refill-pick input').forEach((x, i) => i < 2 && x.click())")).toPNG());
     lab.close();
     await new Promise((r) => setTimeout(r, 300));
-    refillAnswer = { ...refillDemo, plan: { id: 1, status: "draft", start: "2026-11-27", end: "2027-01-26", dates: ["2026-11-27", "2026-12-22"], createdBy: "demo", items: refillDemo.items.slice(0, 2).map((i, k) => ({ id: i.id, name: i.name, units: i.units, usage: i.usage, total: i.qty, perDay: i.perDay!, qty: [[50, 70], [25, 35]][k] })) } };
+    refillAnswer = { ...refillDemo, bookingDb: "hosxp_train", plan: { id: 1, status: "verified", bookedDb: null, start: "2026-11-27", end: "2027-01-26", dates: ["2026-11-27", "2026-12-22"], createdBy: "demo", items: refillDemo.items.slice(0, 2).map((i, k) => ({ id: i.id, name: i.name, units: i.units, usage: i.usage, total: i.qty, perDay: i.perDay!, qty: [[50, 70], [25, 35]][k] })) } };
     lab.open(refillView, { offscreen: true });
     await new Promise((r) => setTimeout(r, 900));
-    writeFileSync(join(SHOT_DIR, "0-refill-plan.png"), (await lab.capture()).toPNG());
+    writeFileSync(join(SHOT_DIR, "0-refill-plan.png"), (await lab.capture("[...document.querySelectorAll('.refill .actions .primary')].at(-1).click()")).toPNG());
     lab.close();
     showWarning({ title: "แจ้งเตือน", hn: DEMO_HN, lines: rduLines([pendingHit]) }, { offscreen: true });
     await new Promise((r) => setTimeout(r, 700));

@@ -1,7 +1,8 @@
 import { REFILL_MODULE, RefillRequestSchema, type ApiError, type RefillContext } from "@bkh/shared";
 import { isAgentAuthorized } from "@/lib/agent-auth";
 import { machineConfig, touchMachine } from "@/lib/check-store";
-import { RefillError, refillAction, refillContext } from "@/lib/refill/store";
+import { RefillError } from "@/lib/refill/booking";
+import { refillAction, refillContext } from "@/lib/refill/store";
 
 const error = (status: number, code: string, messages: string[] = []) =>
   Response.json({ error: code, issues: messages.map((message) => ({ path: "", message })) } satisfies ApiError, { status });
@@ -35,8 +36,8 @@ export async function GET(req: Request) {
 }
 
 /**
- * POST /api/agent/refill — save a plan, check that HOSxP has round 1's quantities, or cancel the plan.
- * Nothing is written to HOSxP: the pharmacist changes the quantities there, and no appointment is booked yet.
+ * POST /api/agent/refill — save a plan, check that HOSxP has round 1's quantities, book its refills, or cancel it.
+ * Only booking writes to HOSxP (off by default, see his-writer.ts); the pharmacist changes the quantities there.
  */
 export async function POST(req: Request) {
   if (!isAgentAuthorized(req)) return error(401, "unauthorized");
