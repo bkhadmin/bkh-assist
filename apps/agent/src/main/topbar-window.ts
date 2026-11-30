@@ -47,7 +47,7 @@ export class TopbarWindow {
         sandbox: true,
         nodeIntegration: false,
         offscreen: opts.offscreen ?? false,
-        backgroundThrottling: false,
+        // never set backgroundThrottling: false: after a screen lock Chromium then leaves its click window hidden, so every button is dead
       },
     });
     this.win.setAlwaysOnTop(true, "screen-saver");
