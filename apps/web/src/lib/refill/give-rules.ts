@@ -18,6 +18,16 @@ export type OrderLine = {
   doctor: string | null;
 };
 
+/**
+ * The visit HOSxP opened last. It sets lock_date_time at every opening, also when an old lock was left behind (seen on
+ * hosxp_train while switching visits, version 4.68). Null = cannot tell which.
+ */
+export function newestLock<T extends { lockedAt: string | null }>(locks: T[]): T | null {
+  if (locks.length < 2) return locks[0] ?? null;
+  const [a, b] = [...locks].sort((x, y) => (y.lockedAt ?? "").localeCompare(x.lockedAt ?? ""));
+  return locks.every((l) => l.lockedAt) && a.lockedAt !== b.lockedAt ? a : null;
+}
+
 export const usageText = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
 
 /**
@@ -28,6 +38,13 @@ export function recordsFor(visit: { vn: string; start: string }, gives: Give[]):
   const own = gives.find((g) => g.vn === visit.vn) ?? null;
   const before = gives.filter((g) => g !== own);
   return before.some((g) => g.date > visit.start || (own && g.id > own.id)) ? null : { own, before };
+}
+
+/** What HOSxP now has for one drug in an earlier visit (ordered or dispensed), when that is not `recorded`; null = the same. */
+export function changedQty(lines: Pick<OrderLine, "qty" | "dispenseQty">[], recorded: number): number | null {
+  const ordered = lines.reduce((sum, l) => sum + l.qty, 0);
+  const dispensed = lines.reduce((sum, l) => sum + (l.dispenseQty ?? l.qty), 0);
+  return [ordered, dispensed].find((q) => q !== recorded) ?? null;
 }
 
 /** Label texts are compared without spaces: HOSxP pads them ("ครั้งละ     1     เม็ด"). */

@@ -232,6 +232,8 @@ td { padding: 10px 18px; border-top: 1px solid var(--border); font-variant-numer
 .refill-notes.red { color: var(--red); background: var(--red-soft); }
 .refill-notes.amber { color: var(--amber); background: var(--amber-soft); }
 .refill > .summary { margin: 0 0 10px; }
+.refill-visit { padding: 8px 18px 0; font-size: 13px; color: var(--muted); }
+.refill-visit b { color: var(--text); }
 .refill-next { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .refill-next b { color: var(--text); }
 .refill .actions { margin-bottom: 6px; }

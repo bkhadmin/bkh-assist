@@ -6,12 +6,12 @@ import {
 } from "@bkh/shared";
 import { assistExecute, assistQuery, assistTransaction } from "@/lib/assist";
 import { CommitUnknown, RefillError, bookAll, findBooked, type Booking } from "./booking";
-import { dueOf, give, ungive, type Visit } from "./give";
-import { usageText, type OrderLine } from "./give-rules";
+import { closedOf, dueOf, give, ungive, type Visit } from "./give";
+import { newestLock, usageText, type OrderLine } from "./give-rules";
 import { his, type Query } from "./his-reader";
 import { bookingDb, withHisWriter } from "./his-writer";
 import { assertInNoOtherPlan, lockPatient, planChanged, readPlans, type PlanItem, type StoredPlan } from "./plans";
-import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT, ORDER_DOCTORS } from "./sql";
+import { APPOINTMENTS, CLINIC_DAYS, DRUG_LINES, DRUG_QTY, HOLIDAYS, HOLIDAYS_UNTIL, OPEN_VISIT, OPEN_VISITS, ORDER_DOCTORS } from "./sql";
 
 /**
  * Off until our system can book the refill appointments and order the next rounds: a patient whose quantity was cut
@@ -22,17 +22,29 @@ const SAVE_ENABLED: boolean = false;
 type Line = OrderLine & { id: string; icode: string; item: RefillContext["items"][number] };
 type Loaded = { context: RefillContext; lines: Line[]; visit: Visit };
 
-/** `query`: the replica (hisQuery) to show the plan, the master right before booking. */
-async function openVisit(query: Query, machine: string, hn: string) {
-  const rows = await query<{ vn: string; staff: string | null; start: string; online: number | string }>(OPEN_VISIT, [machine, hn]);
-  if (rows.length === 0)
-    throw new RefillError(409, "visit_not_open", ["ไม่พบว่าเครื่องนี้เปิด visit ของคนไข้นี้อยู่ใน HOSxP", "เปิดหน้าจ่ายยาของคนไข้ค้างไว้ รอสักครู่ แล้วลองใหม่"]);
-  if (rows.length > 1)
-    throw new RefillError(409, "many_visits", ["เครื่องนี้เปิดคนไข้นี้ไว้มากกว่า 1 visit กรุณาปิดให้เหลือ visit เดียว"]);
-  const [v] = rows;
+type Lock = { vn: string; staff: string | null; start: string; online: number | string };
+
+const visitNotOpen = () =>
+  new RefillError(409, "visit_not_open", ["ไม่พบว่าเครื่องนี้เปิด visit ของคนไข้นี้อยู่ใน HOSxP", "เปิดหน้าจ่ายยาของคนไข้ค้างไว้ รอสักครู่ แล้วลองใหม่"]);
+
+function withStaff(v: Lock) {
   if (!v.staff || Number(v.online) !== 1)
     throw new RefillError(409, "staff_unknown", ["ยืนยันผู้ใช้ HOSxP ของเครื่องนี้ไม่ได้ กรุณาออกจาก HOSxP แล้วเข้าใหม่"]);
   return { vn: String(v.vn), staff: v.staff, start: v.start };
+}
+
+/** The visit this PC opened last. HOSxP can leave locks of earlier visits behind, so there may be others. */
+async function openVisit(machine: string, hn: string) {
+  const locks = await his<Lock & { time: string | null; lockedAt: string | null }>(OPEN_VISITS, [machine, hn]);
+  if (locks.length === 0) throw visitNotOpen();
+  const v = newestLock(locks);
+  if (!v)
+    throw new RefillError(409, "many_visits", [
+      "เครื่องนี้เปิดคนไข้นี้ไว้มากกว่า 1 visit และบอกไม่ได้ว่าเปิด visit ไหนล่าสุด",
+      "ปิดหน้าจอ visit แล้วเปิด visit ที่ต้องการใหม่ ถ้ายังไม่ได้ ให้ออกจาก HOSxP แล้วเข้าใหม่",
+    ]);
+  const otherVisits = locks.filter((l) => l !== v).map((l) => ({ date: l.start, time: l.time }));
+  return { ...withStaff(v), time: v.time, otherVisits };
 }
 
 async function drugLines(vn: string): Promise<Line[]> {
@@ -73,17 +85,21 @@ const plansFor = (hn: string, vn: string) =>
 /** Adds what our DB knows to what HOSxP showed. Used again after an action, without reading HOSxP again. */
 function withPlans(context: RefillContext, lines: Line[], visit: Visit, plans: StoredPlan[]): RefillContext {
   const others = plans.filter((p) => p.vn !== visit.vn);
+  const own = plans.find((p) => p.vn === visit.vn)?.plan ?? null;
   const taken = new Set(others.filter((p) => p.plan.status !== "completed").flatMap((p) => p.drugs.map((d) => d.icode)));
   return {
     ...context,
     items: lines.map((l) => ({ ...l.item, inPlan: taken.has(l.icode) })),
-    plan: plans.find((p) => p.vn === visit.vn)?.plan ?? null,
+    plan: own,
+    // a draft is still waiting for this change
+    changed: own && own.status !== "draft" ? qtyDiffs(own, lines, (i) => i.qty[0], { removedIsFine: false }) : [],
     due: others.flatMap((p) => dueOf(p, visit) ?? []),
+    closed: others.flatMap((p) => closedOf(p, visit) ?? []),
   };
 }
 
 async function load(machine: string, hn: string): Promise<Loaded> {
-  const visit = await openVisit(his, machine, hn);
+  const visit = await openVisit(machine, hn);
   const [lines, booked, [until], plans] = await Promise.all([
     drugLines(visit.vn),
     his<{ id: number | string; date: string; time: string | null; clinicCode: string; clinic: string | null; doctor: string | null }>(
@@ -93,14 +109,17 @@ async function load(machine: string, hn: string): Promise<Loaded> {
     his<{ date: string | null }>(HOLIDAYS_UNTIL, []),
     plansFor(hn, visit.vn),
   ]);
-  const order: Visit = { vn: visit.vn, start: visit.start, lines, doctors: new Map() };
-  const due = plans.flatMap((p) => dueOf(p, order) ?? []);
+  const order: Visit = { vn: visit.vn, start: visit.start, lines, doctors: new Map(), past: new Map() };
+  const open = plans.filter((p) => dueOf(p, order));
+  const due = open.flatMap((p) => dueOf(p, order) ?? []);
+  const pastVns = [...new Set(open.flatMap((p) => [p.vn, ...p.gives.map((g) => g.vn)]))].filter((vn) => vn !== visit.vn);
   const last = [...booked.map((a) => a.date), ...due.map((d) => d.plan.end)].sort().at(-1);
   // the limit only keeps the query small: an unknown doctor gives no warning
   const orders = due.flatMap((d) => d.items.filter((i) => i.ordered > 0).map((i) => i.id)).slice(0, 100);
-  const [holidays, doctors, appointments] = await Promise.all([
+  const [holidays, doctors, past, appointments] = await Promise.all([
     last ? his<{ date: string }>(HOLIDAYS, [visit.start, last]) : [],
     orders.length ? his<{ id: string; doctor: string | null }>(ORDER_DOCTORS(orders.length), orders) : [],
+    Promise.all(pastVns.map(async (vn) => ({ vn, lines: await drugLines(vn) }))),
     Promise.all(
       booked.map(async (a) => {
         const days = await his<{ dow: number | string; total: number | string; byDoctor: number | string | null }>(
@@ -113,6 +132,7 @@ async function load(machine: string, hn: string): Promise<Loaded> {
     ),
   ]);
   for (const d of doctors) if (d.doctor) order.doctors.set(d.id, d.doctor);
+  for (const p of past) order.past.set(p.vn, p.lines);
   const context: RefillContext = {
     hn,
     ...visit,
@@ -123,7 +143,9 @@ async function load(machine: string, hn: string): Promise<Loaded> {
     canSave: SAVE_ENABLED,
     bookingDb: bookingDb(),
     plan: null,
+    changed: [],
     due: [],
+    closed: [],
   };
   return { context: withPlans(context, lines, order, plans), lines, visit: order };
 }
@@ -285,9 +307,12 @@ async function book(plan: RefillPlan, req: RefillRequest, { context }: Loaded) {
     if (!ids) {
       if (now.status === "booking") await backToVerified(); // the earlier attempt booked nothing
       // everything is checked once more on the master: what the replica showed may be behind
-      const visit = await openVisit(read, req.machine, req.hn);
-      if (visit.vn !== req.vn || visit.staff !== req.staff) throw visitChanged();
-      const lines = await read<{ id: string; qty: number | string; dispenseQty: number | string | null }>(DRUG_QTY, [visit.vn]);
+      // only that the plan's own visit is still locked: this account cannot read which one was opened last (see OPEN_VISITS)
+      const locks = await read<Lock>(OPEN_VISIT, [req.machine, req.hn]);
+      if (locks.length === 0) throw visitNotOpen();
+      const lock = locks.find((l) => String(l.vn) === req.vn);
+      if (!lock || withStaff(lock).staff !== req.staff) throw visitChanged();
+      const lines = await read<{ id: string; qty: number | string; dispenseQty: number | string | null }>(DRUG_QTY, [req.vn]);
       const diffs = qtyDiffs(
         plan,
         lines.map((l) => ({ id: l.id, qty: Number(l.qty), dispenseQty: l.dispenseQty == null ? null : Number(l.dispenseQty) })),
@@ -343,6 +368,11 @@ export async function refillAction(req: RefillRequest, machineId: number): Promi
   const { context, lines, visit } = loaded;
   if (context.vn !== req.vn || context.staff !== req.staff)
     throw visitChanged();
+  if (context.otherVisits.length > 0 && !req.visitConfirmed)
+    throw new RefillError(409, "many_visits", [
+      "เครื่องนี้ล็อกคนไข้นี้ไว้มากกว่า 1 visit ต้องยืนยัน visit ก่อนบันทึก",
+      "กดโหลดข้อมูลใหม่ ถ้าไม่มีปุ่มยืนยัน visit ให้อัปเดต agent",
+    ]);
   if (req.action === "create") {
     await create(req, loaded, machineId);
   } else if (req.action === "give" || req.action === "ungive") {

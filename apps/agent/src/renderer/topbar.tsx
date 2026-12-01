@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Panel, SaveCheck, TopbarCommand, TopbarStatus } from "../shared/alert-state";
 import noviceUrl from "../../resources/novice.svg";
@@ -79,6 +79,7 @@ function SaveBadge({ save: c, screenHn, active, onClick }: { save: SaveCheck; sc
 function Topbar() {
   const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
   const [collapsed, setCollapsed] = useState(false);
+  const openedAt = useRef(0);
   useEffect(() => {
     window.bkhTop.onStatus(setS);
     window.bkhTop.onCollapsed(setCollapsed);
@@ -101,7 +102,13 @@ function Topbar() {
     );
   }
 
-  const togglePanel = (panel: Panel) => send({ type: "panel", panel: s.panel === panel ? null : panel });
+  const togglePanel = (panel: Panel) => {
+    const open = s.panel !== panel;
+    // a double-click must not close the panel again before its window is even shown
+    if (!open && Date.now() - openedAt.current < 500) return;
+    if (open) openedAt.current = Date.now();
+    send({ type: "panel", panel: open ? panel : null });
+  };
   // OFC and PPB items have their own buttons; "PPFS" counts the rest (PP, DM …), as TopStickly splits them
   const oppItems = s.opps.state === "ok" ? s.opps.items.filter((o) => o.category !== "OFC" && o.category !== "PPB") : null;
   const ppbItems = s.opps.state === "ok" ? s.opps.items.filter((o) => o.category === "PPB") : null;

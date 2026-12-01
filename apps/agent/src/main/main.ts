@@ -162,7 +162,7 @@ async function runDemo(cfg: AgentConfig) {
       writeFileSync(join(SHOT_DIR, `${name}.png`), (await bar.capture()).toPNG());
     }
     const refillDemo: RefillContext = {
-      hn: DEMO_HN, vn: "691127000000", staff: "demo", start: "2026-11-27", holidays: ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-12", "2026-12-13", "2026-12-19", "2026-12-20", "2026-12-26", "2026-12-27", "2026-12-31", "2027-01-01"], holidaysUntil: "2027-12-31",
+      hn: DEMO_HN, vn: "691127000000", staff: "demo", start: "2026-11-27", time: "09:30", otherVisits: [], holidays: ["2026-12-05", "2026-12-06", "2026-12-07", "2026-12-12", "2026-12-13", "2026-12-19", "2026-12-20", "2026-12-26", "2026-12-27", "2026-12-31", "2027-01-01"], holidaysUntil: "2027-12-31",
       appointments: [{ id: 1, date: "2027-01-26", time: "08:00", clinic: "โรคเบาหวาน", clinicDays: [2] }],
       items: [
         { id: "a", name: "METFORMIN TAB 500 mg.", units: "เม็ด", usage: "รับประทาน ครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร เช้า-เย็น", qty: 120, perDay: 2, inPlan: false },
@@ -172,7 +172,9 @@ async function runDemo(cfg: AgentConfig) {
       canSave: false,
       bookingDb: null,
       plan: null,
+      changed: [],
       due: [],
+      closed: [],
     };
     const listDemo: RefillList = {
       today: "2026-12-22",
@@ -236,7 +238,7 @@ async function runDemo(cfg: AgentConfig) {
     const otherUsage = "รับประทาน ครั้งละ 1 เม็ด หลังอาหารเย็น";
     const due: RefillDue = {
       plan: { ...plan, status: "booked", bookedDb: "hosxp_train", dates: ["2026-11-27", "2026-12-15", "2027-01-05"], items: plan.items.map((i, k) => ({ ...i, qty: [[36, 42, 42], [18, 21, 21]][k] })) },
-      round: 2, due: "2026-12-15", owed: false, saved: null,
+      round: 2, due: "2026-12-15", owed: false, saved: null, past: [],
       items: plan.items.map(({ id, name, units, usage, total }, k) => ({ id, name, units, usage, total, given: [36, 18][k], suggested: [42, 21][k], ordered: [42, 21][k], recorded: null, usageNow: [null, otherUsage][k], problem: null, otherDoctor: false })),
     };
     const owedItems = due.items.map((i, k) => ({ ...i, ordered: [42, 10][k], recorded: [42, 10][k] }));

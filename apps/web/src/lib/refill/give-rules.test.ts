@@ -1,7 +1,7 @@
 // Run: node --test --experimental-strip-types apps/web/src/lib/refill/give-rules.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkOrder, recordsFor, type Give, type OrderLine } from "./give-rules.ts";
+import { changedQty, checkOrder, newestLock, recordsFor, type Give, type OrderLine } from "./give-rules.ts";
 
 test("recordsFor: only the latest visit may change its record", () => {
   const give = (id: number, vn: string, date: string): Give => ({ id, vn, date, round: 2, nextDue: null, qty: {} });
@@ -11,6 +11,27 @@ test("recordsFor: only the latest visit may change its record", () => {
   assert.equal(recordsFor({ vn: "V2", start: "2026-12-15" }, [a, b]), null); // V3 is newer
   assert.equal(recordsFor({ vn: "V1", start: "2026-12-17" }, [a, b]), null); // V3 is dated after it
   assert.equal(recordsFor({ vn: "V2", start: "2026-12-15" }, [a, give(2, "V1", "2026-12-15")]), null); // same day, saved later
+});
+
+test("newestLock: the visit opened last, or null when that is not certain", () => {
+  const [a, b, c] = [{ lockedAt: "2026-12-01 09:44:37" }, { lockedAt: "2026-12-01 09:47:47" }, { lockedAt: "2026-11-30 23:59:59" }];
+  assert.equal(newestLock([a, b, c]), b);
+  assert.equal(newestLock([c, b, a]), b);
+  assert.equal(newestLock([]), null);
+  const only = { lockedAt: null };
+  assert.equal(newestLock([only]), only); // a single lock needs no time
+  assert.equal(newestLock([b, { ...b }]), null); // the same second
+  assert.equal(newestLock([a, b, { lockedAt: null }]), null); // an unknown time could be the newest
+});
+
+test("changedQty: ordered or dispensed differs from the record", () => {
+  assert.equal(changedQty([{ qty: 36, dispenseQty: 36 }], 36), null);
+  assert.equal(changedQty([{ qty: 20, dispenseQty: null }, { qty: 5, dispenseQty: 5 }], 25), null);
+  assert.equal(changedQty([{ qty: 90, dispenseQty: 90 }], 36), 90);
+  assert.equal(changedQty([{ qty: 36, dispenseQty: 30 }], 36), 30); // only the dispensing row was changed
+  assert.equal(changedQty([], 36), 0); // removed
+  assert.equal(changedQty([], 0), null); // not given then, not ordered now
+  assert.equal(changedQty([{ qty: 10, dispenseQty: 10 }], 0), 10); // ordered afterwards
 });
 
 test("checkOrder: usage, special usage, dispensing quantity and doctor", () => {

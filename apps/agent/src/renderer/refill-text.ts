@@ -4,6 +4,7 @@ import { thaiDate, thaiDay } from "./dates";
 
 export const WEEKDAYS = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 export const dayLabel = (ymd: string) => `${WEEKDAYS[weekdayOf(ymd)]} ${thaiDate(ymd)}`;
+export const visitLabel = (date: string, time: string | null) => `${dayLabel(date)}${time ? ` เวลา ${time}` : ""}`;
 
 /** Why the plan's dates are not (surely) in HOSxP; null = booked. */
 export const unbooked = (status: RefillNotice["status"]) =>
@@ -35,6 +36,10 @@ export function dayDifference(today: string, due: string): string | null {
 export const dayAfter = (ymd: string) => new Date(Date.parse(`${ymd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 type DueItem =RefillDue["items"][number];
+
+/** One earlier visit whose quantity in HOSxP was changed after we counted it. */
+export const pastText = (p: RefillDue["past"][number]) =>
+  `${p.name}: งวดที่ ${p.round} (${dayLabel(p.date)}) บันทึกไว้ ${p.recorded} ตอนนี้ใน HOSxP เป็น ${p.now}`;
 
 /** Warnings of one drug: the pharmacist may go on. */
 export function dueWarnings(i: DueItem): string[] {
