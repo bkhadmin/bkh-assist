@@ -1,18 +1,23 @@
 import "server-only";
+import { isDeepStrictEqual } from "node:util";
 import { giveProblems, suggestGive, type RefillContext, type RefillDue, type RefillRequest } from "@bkh/shared";
 import type { PoolClient } from "pg";
 import { assistTransaction } from "@/lib/assist";
 import { RefillError } from "./booking";
-import { checkOrder, recordsFor, type OrderLine } from "./give-rules";
+import { changedQty, checkOrder, recordsFor, type OrderLine } from "./give-rules";
 import type { Query } from "./his-reader";
 import { assertInNoOtherPlan, givenOf, lockPatient, nextOf, planChanged, readPlans, type StoredPlan } from "./plans";
 
-/** What HOSxP shows of the open visit. `doctors`: doctor of the plans' own order lines, by hos_guid (not all are known). */
+/**
+ * What HOSxP shows of the open visit. `doctors`: doctor of the plans' own order lines, by hos_guid (not all are known).
+ * `past`: the lines of the plans' earlier visits, by vn. One that was not read counts as 0, so it is never taken as unchanged.
+ */
 export type Visit = {
   vn: string;
   start: string;
   lines: (OrderLine & { icode: string })[];
   doctors: Map<string, string>;
+  past: Map<string, (OrderLine & { id: string; icode: string })[]>;
 };
 
 /** What the visit gives from this plan (or gave, so it can be corrected); null = nothing to do with it. */
@@ -31,6 +36,16 @@ export function dueOf(p: StoredPlan, visit: Visit): RefillDue | null {
     due: next.due,
     owed: next.owed,
     saved: own && { nextDue: own.nextDue },
+    past: p.drugs.flatMap((d) => {
+      const changes = (vn: string, round: number, date: string, recorded: number, by: "id" | "icode", key: string) => {
+        const now = changedQty((visit.past.get(vn) ?? []).filter((l) => l[by] === key), recorded);
+        return now === null ? [] : [{ name: d.item.name, round, date, recorded, now }];
+      };
+      return [
+        ...changes(p.vn, 1, plan.start, d.item.qty[0], "id", d.item.id), // the split line only: the drug may be ordered twice there
+        ...before.flatMap((g) => changes(g.vn, g.round, g.date, g.qty[d.itemId] ?? 0, "icode", d.icode)),
+      ];
+    }),
     items: p.drugs.map((d) => {
       const { id, name, units, usage, total, perDay } = d.item;
       const given = givenOf(d, before);
@@ -42,6 +57,17 @@ export function dueOf(p: StoredPlan, visit: Visit): RefillDue | null {
       };
     }),
   };
+}
+
+/** What this visit gave, when a newer record no longer lets it change; null = nothing, or dueOf shows it. */
+export function closedOf({ plan, drugs, gives }: StoredPlan, visit: Visit): RefillContext["closed"][number] | null {
+  const own = gives.find((g) => g.vn === visit.vn);
+  if (!own || recordsFor(visit, gives)) return null;
+  const items = drugs.map((d) => {
+    const recorded = own.qty[d.itemId] ?? 0;
+    return { name: d.item.name, recorded, now: changedQty(visit.lines.filter((l) => l.icode === d.icode), recorded) ?? recorded };
+  });
+  return { planId: plan.id, round: own.round, rounds: plan.dates.length, items: items.filter((i) => i.recorded > 0 || i.now > 0) };
 }
 
 type GiveRequest = Extract<RefillRequest, { action: "give" | "ungive" }>;
@@ -81,8 +107,9 @@ export async function give(
   await assistTransaction(async (db) => {
     const { query, stored, due, setStatus, log } = await lockedDue(db, req, visit);
     const seen = new Map(req.items.map((i) => [i.id, i]));
-    if (req.items.length !== due.items.length || due.items.some((i) => seen.get(i.id)?.ordered !== i.ordered || seen.get(i.id)?.usageNow !== i.usageNow))
-      throw new RefillError(409, "order_changed", ["ใบสั่งยาใน HOSxP เปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่แล้วตรวจอีกครั้ง"]);
+    if (req.items.length !== due.items.length || due.items.some((i) => seen.get(i.id)?.ordered !== i.ordered || seen.get(i.id)?.usageNow !== i.usageNow) ||
+        !isDeepStrictEqual(req.past, due.past))
+      throw new RefillError(409, "order_changed", ["ใบสั่งยาใน HOSxP ของ visit นี้หรือ visit ก่อนหน้าเปลี่ยนไปแล้ว กรุณาโหลดข้อมูลใหม่แล้วตรวจอีกครั้ง"]);
     const items = due.items.map((i, at) => ({ ...i, itemId: stored.drugs[at].itemId, left: i.total - i.given }));
     const problems = giveProblems({ today: start, end: due.plan.end, nextDue: req.nextDue, holidays, holidaysUntil, items });
     if (problems.length) throw new RefillError(422, "invalid_give", problems);

@@ -13,6 +13,16 @@ export const OPEN_VISIT = `SELECT l.vn, l.lock_staff AS staff, o.vstdate AS star
   WHERE l.lock_computer = ? AND o.hn = ? AND COALESCE(o.an, '') = ''`;
 
 /**
+ * OPEN_VISIT with the visit's time and when it was locked, for newestLock. Not for the master: the live booking account
+ * may not read these columns. Same EXPLAIN as OPEN_VISIT.
+ */
+export const OPEN_VISITS = `SELECT l.vn, l.lock_staff AS staff, o.vstdate AS start, TIME_FORMAT(o.vsttime, '%H:%i') AS time,
+    l.lock_date_time AS lockedAt,
+    EXISTS (SELECT 1 FROM onlineuser u WHERE u.computername = l.lock_computer AND u.kskloginname = l.lock_staff) AS online
+  FROM vn_lock l JOIN ovst o ON o.vn = l.vn
+  WHERE l.lock_computer = ? AND o.hn = ? AND COALESCE(o.an, '') = ''`;
+
+/**
  * Drug lines of a visit, with the usage text the patient gets and the codes a daily amount can come from. The dispensing
  * row (opi_dispense, same hos_guid) wins over the usage code's defaults. EXPLAIN: ref opitemrece.vn, the rest by key.
  */

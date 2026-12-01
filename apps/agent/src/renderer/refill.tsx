@@ -4,7 +4,7 @@ import {
   type RefillContext, type RefillDue, type RefillPlan,
 } from "@bkh/shared";
 import type { RefillCommand } from "../shared/alert-state";
-import { WEEKDAYS, belowSuggestion, changedAfterSave, dayAfter, dayDifference, dayLabel, dueWarnings, usageChanged } from "./refill-text";
+import { WEEKDAYS, belowSuggestion, changedAfterSave, dayAfter, dayDifference, dayLabel, dueWarnings, pastText, usageChanged, visitLabel } from "./refill-text";
 
 const ROUNDS = Array.from({ length: REFILL_MAX_ROUNDS - REFILL_MIN_ROUNDS + 1 }, (_, i) => REFILL_MIN_ROUNDS + i);
 
@@ -32,6 +32,8 @@ const TestDb = ({ db }: { db: string | null }) =>
   db === "hosxp_train" ? <Notes tone="amber" lines={[`ฐานทดสอบ ${db}: นัดจะไม่อยู่ในฐานจริง ห้ามใช้กับคนไข้จริง`]} /> : null;
 
 type Run = (cmd: RefillCommand) => void;
+
+const SAVE_HINT = "แล้วกดบันทึกใน HOSxP (กด \"เพิ่ม\" อย่างเดียวยังไม่บันทึก) รอสักครู่ แล้วกดโหลดข้อมูลจาก HOSxP ใหม่";
 
 /** Choose the appointment, rounds and drugs; dates and quantities are proposed and can be changed. */
 function NewPlan({ ctx, busy, run }: { ctx: RefillContext; busy: boolean; run: Run }) {
@@ -225,9 +227,11 @@ function SavedPlan({ ctx, plan, busy, run }: { ctx: RefillContext; plan: RefillP
   const started = status === "booking" || status === "booked" || status === "completed";
   const refills = plan.dates.slice(1);
   const db = started ? plan.bookedDb : ctx.bookingDb;
-  const canBook = (status === "verified" || status === "booking") && ctx.bookingDb != null;
+  const changed = ctx.changed.length > 0;
+  const canBook = ((status === "verified" && !changed) || status === "booking") && ctx.bookingDb != null;
   const [tone, mark, text] =
-    status === "completed" ? ["green", "✓", "จ่ายยาครบตามที่แพทย์สั่งแล้ว"]
+    changed && status !== "booking" ? ["red", "!", "จำนวนยาใน HOSxP ไม่ตรงกับงวดที่ 1 ของแผน"]
+    : status === "completed" ? ["green", "✓", "จ่ายยาครบตามที่แพทย์สั่งแล้ว"]
     : status === "booked" ? ["green", "✓", `ลงนัด refill ${refills.length} นัดใน HOSxP แล้ว`]
     : status === "booking" ? ["red", "!", "ยังไม่รู้ผลการลงนัด กดลงนัดอีกครั้ง ระบบจะตรวจก่อนและไม่เพิ่มนัดซ้ำ"]
     : status === "verified" ? ["green", "✓", `จำนวนยาใน HOSxP ตรงกับงวดที่ 1 แล้ว${canBook ? " ขั้นต่อไปคือลงนัด" : ""}`]
@@ -242,6 +246,16 @@ function SavedPlan({ ctx, plan, busy, run }: { ctx: RefillContext; plan: RefillP
         <span className="dot">{mark}</span>
         {text}
       </p>
+      {changed && (
+        <Notes
+          tone="red"
+          lines={[
+            ...ctx.changed,
+            "ระบบยังคิดยอดคงเหลือจากจำนวนงวดที่ 1 ในแผน ถ้าไม่แก้ งวดต่อไปอาจจ่ายเกินหรือขาด",
+            `แก้ใน HOSxP ให้เท่ากับงวดที่ 1 ${SAVE_HINT}`,
+          ]}
+        />
+      )}
       <table className="refill-table">
         <thead>
           <tr>
@@ -323,7 +337,7 @@ function SavedPlan({ ctx, plan, busy, run }: { ctx: RefillContext; plan: RefillP
 
 /** A refill of an earlier plan: shows what HOSxP has ordered now, and records it. The quantities are changed in HOSxP, not here. */
 function Give({ ctx, due, busy, run }: { ctx: RefillContext; due: RefillDue; busy: boolean; run: Run }) {
-  const { plan, round, saved, items } = due;
+  const { plan, round, saved, items, past } = due;
   const changed = items.some(changedAfterSave);
   // only a record that still matches HOSxP fills in the choice: an older choice must not apply to other numbers
   const kept = changed ? null : saved;
@@ -351,9 +365,9 @@ function Give({ ctx, due, busy, run }: { ctx: RefillContext; due: RefillDue; bus
   };
   const record = () => {
     if (choice === null || problems.length > 0) return;
-    if (below.length + otherUsage.length > 0 && confirming !== "give") return setConfirming("give");
+    if (below.length + otherUsage.length + past.length > 0 && confirming !== "give") return setConfirming("give");
     setConfirming(null);
-    run({ action: "give", ...who, nextDue, items: items.map(({ id, ordered, usageNow }) => ({ id, ordered, usageNow })) });
+    run({ action: "give", ...who, nextDue, past, items: items.map(({ id, ordered, usageNow }) => ({ id, ordered, usageNow })) });
   };
 
   return (
@@ -375,6 +389,16 @@ function Give({ ctx, due, busy, run }: { ctx: RefillContext; due: RefillDue; bus
             {saved.nextDue ? `จ่ายบางส่วน มารับยาค้าง ${dayLabel(saved.nextDue)}` : "จ่ายครบงวดนี้"}
           </span>
         </p>
+      )}
+      {past.length > 0 && (
+        <Notes
+          tone="red"
+          lines={[
+            "จำนวนใน visit ก่อนหน้าไม่ตรงกับที่ระบบบันทึกไว้ ยอดคงเหลือและจำนวนที่แนะนำด้านล่างอาจผิด:",
+            ...past.map(pastText),
+            "ตรวจว่าคนไข้ได้รับยาไปจริงเท่าไร แล้วคำนวณจำนวนครั้งนี้ใหม่ก่อนสั่งใน HOSxP",
+          ]}
+        />
       )}
       {difference && <Notes tone="amber" lines={[`${difference} ตรวจจำนวนยาให้พอถึงนัดครั้งต่อไป`]} />}
       <TestDb db={plan.bookedDb} />
@@ -456,6 +480,9 @@ function Give({ ctx, due, busy, run }: { ctx: RefillContext; due: RefillDue; bus
         <Notes tone="red" lines={problems} />
         {confirming === "give" && (
           <div role="alert">
+            {past.length > 0 && (
+              <Notes tone="red" lines={["ยืนยันได้เมื่อตรวจยอดยาที่คนไข้ได้รับจริงและจำนวนครั้งนี้แล้วเท่านั้น:", ...past.map(pastText)]} />
+            )}
             {otherUsage.length > 0 && (
               <Notes
                 tone="amber"
@@ -509,6 +536,27 @@ function Give({ ctx, due, busy, run }: { ctx: RefillContext; due: RefillDue; bus
   );
 }
 
+/** What this visit gave earlier. A newer visit gave more since, so it can no longer be changed here. */
+function Closed({ closed: { round, rounds, items } }: { closed: RefillContext["closed"][number] }) {
+  const changed = items.some((i) => i.now !== i.recorded);
+  return (
+    <section className="refill" aria-label={`visit นี้จ่าย refill งวดที่ ${round} จาก ${rounds} แล้ว`}>
+      <p className={`summary big ${changed ? "red" : "green"}`} role={changed ? "alert" : undefined}>
+        <span className="dot">{changed ? "!" : "✓"}</span>
+        visit นี้จ่าย refill งวดที่ {round}/{rounds} แล้ว
+      </p>
+      <Notes
+        tone={changed ? "red" : "amber"}
+        lines={[
+          ...items.map((i) => `${i.name}: บันทึกไว้ ${i.recorded}${i.now === i.recorded ? " ตรงกับ HOSxP" : ` ตอนนี้ใน HOSxP เป็น ${i.now}`}`),
+          "แก้หรือยกเลิกการบันทึกจาก visit นี้ไม่ได้ เพราะมีการจ่ายใน visit หลังจากนี้แล้ว",
+          ...(changed ? [`ตรวจว่าคนไข้ได้รับยาไปจริงเท่าไร ถ้าได้ตามที่บันทึกไว้ ให้แก้ใน HOSxP ให้ตรง ${SAVE_HINT}`] : []),
+        ]}
+      />
+    </section>
+  );
+}
+
 /** Refill panel: loads the visit this PC has open in HOSxP; every action answers with its new state. */
 export function Refill() {
   const [ctx, setCtx] = useState<RefillContext | null>(null);
@@ -516,11 +564,13 @@ export function Refill() {
   const [busy, setBusy] = useState(true);
   /** new forms after each answer: what was typed or chosen may belong to another visit or older quantities */
   const [loads, setLoads] = useState(0);
+  /** the visit the user compared with HOSxP, while other visits of the patient are still locked */
+  const [confirmedVn, setConfirmedVn] = useState<string | null>(null);
 
   const run = async (cmd: RefillCommand | null) => {
     setBusy(true);
     setErrors([]);
-    const r = await window.bkhLab.refill(cmd);
+    const r = await window.bkhLab.refill(cmd && { ...cmd, visitConfirmed: confirmedVn === cmd.vn });
     setBusy(false);
     if (!r.ok) {
       setErrors(r.messages);
@@ -534,16 +584,39 @@ export function Refill() {
     void run(null);
   }, []);
 
+  const asksVisit = ctx !== null && ctx.otherVisits.length > 0 && ctx.vn !== confirmedVn;
   let body: ReactNode = null;
-  if (ctx) {
+  if (ctx && asksVisit) {
+    body = (
+      <div className="refill">
+        <Notes
+          tone="red"
+          lines={[
+            "เครื่องนี้ล็อกคนไข้นี้ไว้มากกว่า 1 visit ระบบเลือก visit ที่เปิดล่าสุด",
+            `visit ที่เลือก: ${visitLabel(ctx.start, ctx.time)}`,
+            ...ctx.otherVisits.map((v) => `visit อื่นที่ยังล็อกอยู่: ${visitLabel(v.date, v.time)}`),
+            "เทียบวันที่และเวลากับ visit ที่เปิดใน HOSxP ก่อน ถ้าไม่ตรง ให้เปิด visit ที่ต้องการใน HOSxP อีกครั้ง แล้วโหลดใหม่",
+          ]}
+        />
+        <div className="actions">
+          <button type="button" className="primary" disabled={busy} onClick={() => setConfirmedVn(ctx.vn)}>
+            ยืนยัน visit {visitLabel(ctx.start, ctx.time)}
+          </button>
+        </div>
+      </div>
+    );
+  } else if (ctx) {
     const own = ctx.plan ? <SavedPlan ctx={ctx} plan={ctx.plan} busy={busy} run={run} /> : <NewPlan key={loads} ctx={ctx} busy={busy} run={run} />;
     body = (
       <>
         {ctx.due.map((d) => (
           <Give key={`${loads}-${d.plan.id}`} ctx={ctx} due={d} busy={busy} run={run} />
         ))}
-        {ctx.due.length > 0 && ctx.plan && <h2 className="refill-own">แผนใหม่ที่ทำใน visit นี้</h2>}
-        {ctx.due.length === 0 || ctx.plan ? own : (
+        {ctx.closed.map((c) => (
+          <Closed key={c.planId} closed={c} />
+        ))}
+        {ctx.due.length + ctx.closed.length > 0 && ctx.plan && <h2 className="refill-own">แผนใหม่ที่ทำใน visit นี้</h2>}
+        {ctx.due.length + ctx.closed.length === 0 || ctx.plan ? own : (
           <details className="refill-more">
             <summary>แบ่งยารายการอื่นเป็นงวด</summary>
             {own}
@@ -552,7 +625,7 @@ export function Refill() {
       </>
     );
   } else if (busy) body = <p className="msg">กำลังโหลด…</p>;
-  const hasDue = Boolean(ctx?.due.length);
+  const hasDue = !asksVisit && Boolean(ctx?.due.length);
   const reload = !busy && (
     <div className={`refill-reload ${hasDue ? "top" : ""}`}>
       <button type="button" className="plain" onClick={() => void run(null)}>โหลดข้อมูลจาก HOSxP ใหม่</button>
@@ -562,6 +635,11 @@ export function Refill() {
   return (
     <>
       <Notes tone="red" lines={errors} />
+      {ctx && (
+        <p className="refill-visit">
+          visit <b>{visitLabel(ctx.start, ctx.time)}</b> · ผู้ใช้ HOSxP <b>{ctx.staff}</b>
+        </p>
+      )}
       {hasDue && reload}
       {body}
       {!hasDue && reload}

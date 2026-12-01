@@ -241,6 +241,9 @@ export const RefillPlanSchema = z.object({
 });
 export type RefillPlan = z.infer<typeof RefillPlanSchema>;
 
+/** Earlier visits whose quantity in HOSxP (`now`) is no longer what our records count: what is left would be wrong. */
+const PastChanges = z.array(z.object({ name: z.string(), round: z.number().int(), date: Ymd, recorded: z.number(), now: z.number() }));
+
 /** A booked plan from an earlier visit of this patient: this visit's refill is given from it. */
 export const RefillDueSchema = z.object({
   plan: RefillPlanSchema,
@@ -251,6 +254,8 @@ export const RefillDueSchema = z.object({
   owed: z.boolean(),
   /** this visit's record, when it was already saved; null = not recorded */
   saved: z.object({ nextDue: Ymd.nullable() }).nullable(),
+  /** a warning the pharmacist must confirm before saving */
+  past: PastChanges.default([]),
   items: z.array(
     z.object({
       /** = plan.items[].id */
@@ -286,6 +291,10 @@ export const RefillContextSchema = z.object({
   vn: z.string(),
   staff: z.string(),
   start: Ymd,
+  /** time of the visit, "HH:MM": shown with `start`, so the user can compare the visit with HOSxP */
+  time: z.string().nullable().default(null),
+  /** this patient's other visits this PC still has locked (locks can be left behind): this one was opened last, and the user must confirm it */
+  otherVisits: z.array(z.object({ date: Ymd, time: z.string().nullable() })).default([]),
   /** id = opitemrece.hos_guid: one order line (a drug may be ordered twice) */
   items: z.array(
     z.object({ id: z.string(), name: z.string(), units: z.string(), usage: z.string(), qty: z.number(), perDay: z.number().nullable(),
@@ -304,13 +313,22 @@ export const RefillContextSchema = z.object({
   bookingDb: z.string().nullable().default(null),
   /** the plan made in this visit */
   plan: RefillPlanSchema.nullable(),
+  /** that plan was checked, but HOSxP no longer has round 1's quantities (Thai, one per drug): what is left for later rounds would be wrong */
+  changed: z.array(z.string()).default([]),
   /** booked plans made in earlier visits that this visit can give from (or already did) */
   due: z.array(RefillDueSchema).default([]),
+  /** what this visit gave from plans that a newer visit has given from since: read only. `now` = HOSxP's quantity (not `recorded` = changed since) */
+  closed: z
+    .array(z.object({ planId: z.number().int(), round: z.number().int(), rounds: z.number().int(), items: z.array(z.object({ name: z.string(), recorded: z.number(), now: z.number() })) }))
+    .default([]),
 });
 export type RefillContext = z.infer<typeof RefillContextSchema>;
 
-const Base = { machine: z.string().trim().min(1).max(100), hn: z.string().regex(/^\d{1,9}$/), vn: z.string().trim().min(1).max(20), staff: Login };
-/** `POST /api/agent/refill`. vn and staff are what the user saw: the server refuses when either changed since. */
+const Base = { machine: z.string().trim().min(1).max(100), hn: z.string().regex(/^\d{1,9}$/), vn: z.string().trim().min(1).max(20), staff: Login, visitConfirmed: z.boolean().optional() };
+/**
+ * `POST /api/agent/refill`. vn and staff are what the user saw: the server refuses when either changed since.
+ * visitConfirmed: needed while there are otherVisits. Older agents never send it, so they cannot save then.
+ */
 export const RefillRequestSchema = z.discriminatedUnion("action", [
   z.object({
     ...Base,
@@ -332,13 +350,14 @@ export const RefillRequestSchema = z.discriminatedUnion("action", [
   z.object({ ...Base, action: z.literal("book"), planId: z.number().int().positive() }),
   /**
    * record what this visit gave. `items` = what the user saw (the ordered quantity, 0 = not ordered, and usageNow,
-   * which they confirmed when it is not null): refused when HOSxP differs
+   * which they confirmed when it is not null), `past` = the changes they confirmed: refused when HOSxP differs
    */
   z.object({
     ...Base,
     action: z.literal("give"),
     planId: z.number().int().positive(),
     nextDue: Ymd.nullable(),
+    past: PastChanges.max(500).default([]),
     items: z.array(z.object({ id: z.string().min(1).max(64), ordered: z.number().int().min(0).max(100_000), usageNow: z.string().max(2000).nullable() })).min(1).max(50),
   }),
   /** remove this visit's record, only when its drugs are no longer ordered in HOSxP */

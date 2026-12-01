@@ -8,7 +8,7 @@ type Next = (spec: string, ctx: unknown) => unknown;
 (nodeModule as unknown as { registerHooks(h: { resolve(s: string, c: unknown, n: Next): unknown }): void }).registerHooks({
   resolve: (spec, ctx, next) => next(/^\.\.?\/[^.]*$/.test(spec) ? `${spec}.ts` : spec, ctx),
 });
-const { belowSuggestion, changedAfterSave, dayAfter, dayDifference, dueWarnings, groupRows, noticeText, usageChanged } = await import("./refill-text");
+const { belowSuggestion, changedAfterSave, dayAfter, dayDifference, dueWarnings, groupRows, noticeText, pastText, usageChanged } = await import("./refill-text");
 
 const TODAY = "2026-12-22";
 const notice = { planId: 1, status: "booked" as const, round: 2, rounds: 3, due: TODAY, owed: false, start: "2026-11-27", end: "2027-01-26", items: [] };
@@ -34,6 +34,10 @@ test("groupRows: every row lands in exactly one group", () => {
   const ids = (list: { planId: number }[]) => list.map((r) => r.planId);
   assert.deepEqual([ids(g.overdue), ids(g.today), ids(g.upcoming), ids(g.unbooked)], [[1, 8], [3], [4, 7], [2, 5, 6]]);
   assert.equal(Object.values(g).flat().length, rows.length);
+});
+
+test("pastText", () => {
+  assert.equal(pastText({ name: "ยา A", round: 1, date: "2026-11-30", recorded: 36, now: 90 }), "ยา A: งวดที่ 1 (จ. 30 พ.ย. 69) บันทึกไว้ 36 ตอนนี้ใน HOSxP เป็น 90");
 });
 
 test("dayDifference, dayAfter", () => {
