@@ -4,6 +4,7 @@
  * - the save button is a TcxButton captioned "บันทึก [F9]"; F9 does the same
  * - after saving, a confirm dialog with "ยืนยัน [F9]" appears (its F9 is NOT a new save)
  * - HN is the TcxDBTextEdit right of the TcxLabel "HN" on the same row
+ * - since 4.69.12.2 (seen 2026-12-14) the patient is drawn as a picture in TPatientInformationType2Frame: no HN text at all
  */
 import * as w from "./win32";
 import type { Hwnd } from "./win32";
@@ -38,6 +39,11 @@ export function findF9SaveButton(top: Hwnd): Hwnd | null {
 
 const HN_LABEL = /^\s*HN\s*(\/\s*Q)?\s*[:.]?\s*$/i; // "HN", "HN/Q", "HN :", "HN."
 const HN_VALUE = /^\d+$/; // digits only; leading zeros are part of the HN
+/** The queue's own "HN" box is for searching; its patient screens are in TDoctorWorkBenchQueueManagerForm inside it. */
+const isSearchBox = (edit: Hwnd) => {
+  const form = ownerForm(edit);
+  return form !== null && w.className(form) === "TDoctorWorkBenchQueueForm";
+};
 const hnText = (edit: Hwnd) => w.windowTextOrNull(edit, 20)?.trim() ?? null;
 
 /**
@@ -62,11 +68,19 @@ function findHnEdit(win: Hwnd): { edit: Hwnd; hn: string } | null | undefined {
       if (Math.abs(er.top - lr.top) > 8 || dx < -4 || dx > 120) continue;
       const hn = hnText(e);
       if (hn === null) busy = true;
-      else if (HN_VALUE.test(hn) && (!best || dx < best.dx)) best = { edit: e, hn, dx };
+      else if (HN_VALUE.test(hn) && (!best || dx < best.dx) && !isSearchBox(e)) best = { edit: e, hn, dx };
     }
   }
   return best ?? (busy ? undefined : null);
 }
+
+/** shownHn's answer for a patient screen whose HN is only drawn: ask the server which visit this PC has open. */
+export const HN_DRAWN = "drawn";
+const DRAWN_FRAME = "TPatientInformationType2Frame";
+
+/** The visible patient area inside a window whose HN cannot be read as text, if any. */
+const findDrawnFrame = (win: Hwnd) =>
+  w.children(win).find((h) => w.className(h) === DRAWN_FRAME && w.isVisible(h) && findHnEdit(h) === null) ?? null;
 
 /** Read the HN shown on a form (used for the saved form); null if none or unreadable. */
 export function readHn(form: Hwnd): string | null {
@@ -74,7 +88,8 @@ export function readHn(form: Hwnd): string | null {
 }
 
 /** visitRange: the date filter of the visit list behind a diagnosis-entry save (see readVisitRange). */
-export type ScreenInfo = { form: string; formHwnd: Hwnd; hn: string | null; bounds: w.Rect; visitRange?: VisitRange };
+/** hnDrawn: the form shows a patient, but its HN is a picture (hn is null then). */
+export type ScreenInfo = { form: string; formHwnd: Hwnd; hn: string | null; hnDrawn: boolean; bounds: w.Rect; visitRange?: VisitRange };
 export type VisitRange = { from: string; to: string };
 
 export function describeScreen(saveButton: Hwnd): ScreenInfo | null {
@@ -82,7 +97,8 @@ export function describeScreen(saveButton: Hwnd): ScreenInfo | null {
   if (!form) return null;
   const cls = w.className(form);
   const visitRange = cls === DIAGNOSIS_ENTRY_FORM ? (readVisitRange() ?? undefined) : undefined;
-  return { form: cls, formHwnd: form, hn: readHn(form), bounds: w.rectOf(w.rootOf(form)), ...(visitRange && { visitRange }) };
+  const hnDrawn = findDrawnFrame(form) !== null;
+  return { form: cls, formHwnd: form, hn: hnDrawn ? null : readHn(form), hnDrawn, bounds: w.rectOf(w.rootOf(form)), ...(visitRange && { visitRange }) };
 }
 
 /**
@@ -195,7 +211,8 @@ export function shownDrug(): string | undefined {
 }
 
 /**
- * HN shown in HOSxP right now (for the top bar); null = none, undefined = HOSxP busy (keep the last one).
+ * HN shown in HOSxP right now (for the top bar); null = none, undefined = HOSxP busy (keep the last one), HN_DRAWN =
+ * a patient is open but the HN is a picture.
  * Windows are tried foreground first, then in z-order (a dialog over the main form wins).
  * Polled about once a second: the HN edit found is cached while the same window stays on top, so a poll is
  * usually one EnumWindows + one WM_GETTEXT; it re-scans the children only when the top window or the edit changes.
@@ -203,6 +220,7 @@ export function shownDrug(): string | undefined {
 export function shownHn(): string | null | undefined {
   const hosxp = hosxpWindows();
   const top = hosxp[0];
+  if (top && findDrawnFrame(top)) return HN_DRAWN; // class names only: ~2 ms
   if (hnCache && w.sameHwnd(hnCache.top, top) && w.isAlive(hnCache.edit) && w.isVisible(hnCache.edit)) {
     const hn = hnText(hnCache.edit);
     if (hn === null) return undefined;
@@ -211,6 +229,7 @@ export function shownHn(): string | null | undefined {
   hnCache = null;
   let busy = false;
   for (const win of hosxp) {
+    if (findDrawnFrame(win)) return HN_DRAWN;
     const found = findHnEdit(win);
     if (found) {
       hnCache = { top, edit: found.edit };

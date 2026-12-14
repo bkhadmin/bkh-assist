@@ -221,6 +221,10 @@ export const AgentOpportunitiesResponseSchema = z.object({
 });
 export type AgentOpportunitiesResponse = z.infer<typeof AgentOpportunitiesResponseSchema>;
 
+/** `GET /api/agent/open-visit?machine=<hostname>`: HN of the visit this PC opened last in HOSxP; null = none, or not certain. */
+export const AgentOpenVisitResponseSchema = z.object({ hn: z.string().nullable() });
+export type AgentOpenVisitResponse = z.infer<typeof AgentOpenVisitResponseSchema>;
+
 /** `GET /api/agent/authen?hn=<hn>`: NHSO authentication (Authen Code) of the patient's latest visit. */
 export const AgentAuthenResponseSchema = z.object({
   hn: z.string(),
