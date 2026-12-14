@@ -1,5 +1,5 @@
 /** Lab lookups for the top bar (through the server; the agent never talks to HIS directly). */
-import { AGENT_KEY_HEADER, ApiErrorSchema, RefillContextSchema, RefillListSchema, RefillNoticesSchema, type RefillNotices, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
+import { AGENT_KEY_HEADER, ApiErrorSchema, RefillContextSchema, RefillListSchema, RefillNoticesSchema, type RefillNotices, AgentAuthenResponseSchema, AgentConfigResponseSchema, AgentServicePointResponseSchema, type AgentServicePointResponse, AgentOpportunitiesResponseSchema, AgentOpenVisitResponseSchema, AgentRluResponseSchema, AgentRduResponseSchema, type AgentRduResponse, type AgentAuthenResponse, type AgentOpportunitiesResponse, type AgentRluResponse } from "@bkh/shared";
 import type { RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 import type { AgentConfig } from "./config";
 
@@ -42,6 +42,19 @@ export async function fetchOpportunities(cfg: AgentConfig, hn: string): Promise<
     return parsed.success ? { items: parsed.data.items, all: parsed.data.all } : null;
   } catch {
     return null;
+  }
+}
+
+/** HN of the visit this PC opened last in HOSxP; null = none (or not certain), undefined when the server cannot answer. */
+export async function fetchOpenHn(cfg: AgentConfig): Promise<string | null | undefined> {
+  try {
+    const url = `${cfg.serverUrl}/api/agent/open-visit?machine=${encodeURIComponent(cfg.machine)}`;
+    const res = await fetch(url, { headers: { [AGENT_KEY_HEADER]: cfg.agentKey }, signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return undefined;
+    const parsed = AgentOpenVisitResponseSchema.safeParse(await res.json());
+    return parsed.success ? parsed.data.hn : undefined;
+  } catch {
+    return undefined;
   }
 }
 

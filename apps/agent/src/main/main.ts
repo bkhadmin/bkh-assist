@@ -14,10 +14,11 @@ import type { AlertState, LabView, Panel, RefillContactCommand, RefillListResult
 import { Checker, type CheckOutcome } from "./checker";
 import { loadConfig, normalizeServerUrl, saveServerUrl, type AgentConfig } from "./config";
 import { ModuleConfig, REFRESH_MS } from "./module-config";
-import { isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
+import { HN_DRAWN, isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
 import { watchLabTicks } from "./lab-tick";
-import { fetchAuthen, fetchOpportunities, fetchRdu, fetchRefillNotices, fetchRlu, refill, refillList, servicePoint, testServer } from "./lab";
+import { fetchAuthen, fetchOpenHn, fetchOpportunities, fetchRdu, fetchRefillNotices, fetchRlu, refill, refillList, servicePoint, testServer } from "./lab";
 import { LabWindow } from "./lab-window";
+import { LockedHn } from "./locked-hn";
 import { TopbarWindow } from "./topbar-window";
 import { trayIcon } from "./tray-icon";
 import { installUpdate, startUpdater } from "./updater";
@@ -456,10 +457,13 @@ app.whenReady().then(async () => {
     log(`rdu pre-save warning rules=${fresh.map((h) => h.code).join(",")}`);
     showWarning({ title: "แจ้งเตือน", hn, lines: rduLines(fresh) });
   };
+  const lockedHn = new LockedHn(() => fetchOpenHn(cfg));
   setInterval(() => {
     let hn: string | null | undefined;
     try {
       hn = shownHn();
+      if (hn === HN_DRAWN) hn = lockedHn.current();
+      else if (hn !== undefined) lockedHn.reset();
     } catch (err) {
       log("topbar HN read failed", err);
       hn = undefined;
@@ -519,7 +523,8 @@ app.whenReady().then(async () => {
       setTimeout(() => bar.save?.kind === "ok" && bar.save.at === at && bar.save.hn === ev.hn && setBar({ save: null }), OK_CLEAR_MS);
     }
   };
-  watcher.on("save", async (ev) => {
+  watcher.on("save", async (saved) => {
+    const ev = saved.hnDrawn ? { ...saved, hn: bar.hn } : saved; // the bar already shows who is open
     const mod = modules.pick(ev.form);
     log(`save trigger=${ev.trigger} form=${ev.form} hn=${ev.hn ? "yes" : "no"}${ev.visitRange ? ` visits=${ev.visitRange.from}..${ev.visitRange.to}` : ""} module=${mod?.code ?? "(none: not checked)"}`);
     if (!mod) return; // this machine does not check this HOSxP screen
