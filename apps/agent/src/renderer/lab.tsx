@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import type { DrugLabItem, RduHit } from "@bkh/shared";
 import type { AlertOpportunity, LabView, Panel, RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 import { daysAgo, thaiDate } from "./dates";
-import { labNumber } from "./lab-value";
+import { labChange, labNumber } from "./lab-value";
 import { baht, priceSum } from "./money";
 import { Refill } from "./refill";
 import { RefillDueList } from "./refill-list";
@@ -216,12 +216,14 @@ function Rdu({ rdu }: { rdu: LabView["rdu"] }) {
 /** One lab's trend: results oldest -> newest left to right, each point labelled; "<5"/">90" plotted hollow at the number. */
 function LabTrend({ lab }: { lab: DrugLabItem["labs"][number] }) {
   const unit = lab.unit ? ` ${lab.unit}` : "";
-  const pts = [...lab.results].reverse().flatMap((r) => {
+  // results are newest first: the previous one is the next in the list
+  const change = (i: number) => labChange(lab.results[i].value, lab.results[i + 1]?.value);
+  const pts = lab.results.flatMap((r, i) => {
     const n = labNumber(r.value);
-    return n ? [{ ...r, ...n }] : [];
-  });
+    return n ? [{ ...r, ...n, change: change(i) }] : [];
+  }).reverse();
   // shortcut: evenly spaced by order, not by date (labels never collide); a time axis if gaps start to matter
-  const STEP = 96, TOP = 24, PLOT = 60, H = TOP + PLOT + 30;
+  const STEP = 96, TOP = 24, PLOT = 60, H = TOP + PLOT + 46;
   const nums = pts.map((p) => p.num);
   const [lo, hi] = nums.length && Math.min(...nums) !== Math.max(...nums) ? [Math.min(...nums), Math.max(...nums)] : [nums[0] - 1, nums[0] + 1];
   const x = (i: number) => 12 + STEP / 2 + i * STEP;
@@ -245,6 +247,7 @@ function LabTrend({ lab }: { lab: DrugLabItem["labs"][number] }) {
                   <title>{`${thaiDate(p.date)}: ${p.value}${unit}`}</title>
                   <circle className={p.bound ? "pt bound" : "pt"} cx={x(i)} cy={y(p.num)} r={4.5} />
                   <text className="val" x={x(i)} y={y(p.num) - 10} textAnchor="middle">{p.value}</text>
+                  {p.change && <text className="chg" x={x(i)} y={H - 20} textAnchor="middle">{p.change}</text>}
                   <text className="date" x={x(i)} y={H - 4} textAnchor="middle">{thaiDate(p.date)}</text>
                 </g>
               ))}
@@ -260,6 +263,7 @@ function LabTrend({ lab }: { lab: DrugLabItem["labs"][number] }) {
                     <span className="value">{r.value}</span>
                     {labNumber(r.value) ? unit && <span className="muted">{unit}</span> : <small className="muted"> ไม่อยู่ในกราฟ</small>}
                   </td>
+                  <td className="num muted" title="เทียบกับครั้งก่อน">{change(i) ?? ""}</td>
                 </tr>
               ))}
             </tbody>
