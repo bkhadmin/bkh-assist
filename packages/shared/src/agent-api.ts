@@ -221,6 +221,44 @@ export const AgentOpportunitiesResponseSchema = z.object({
 });
 export type AgentOpportunitiesResponse = z.infer<typeof AgentOpportunitiesResponseSchema>;
 
+/**
+ * `GET /api/agent/drug-lab?hn=<hn>&machine=<hostname>[&drug=<text in HOSxP's drug box>]`: for the top bar's drug-lab
+ * badge. Admin items pair a drug (matched inside drugitems.name / generic_name) with labs; an item is returned only
+ * when the patient's latest visit has a matching drug, saved or in the drug box. Only drug names, dates and values.
+ */
+export const DrugLabResultSchema = z.object({
+  /** order date, "YYYY-MM-DD" (HIS local date) */
+  date: z.string(),
+  /** as reported by the lab, e.g. "58.2" or ">90" */
+  value: z.string(),
+});
+export const DrugLabLabSchema = z.object({
+  code: z.string(),
+  /** lab_items.lab_items_name, e.g. "eGFR" */
+  name: z.string(),
+  /** lab_items.lab_items_unit; null = none set */
+  unit: z.string().nullable(),
+  /** up to the item's result_count reported results, newest first */
+  results: z.array(DrugLabResultSchema),
+});
+export const DrugLabItemSchema = z.object({
+  id: z.number(),
+  /** the admin's drug text, e.g. "metformin" */
+  drug: z.string(),
+  /** the visit's drugs that matched, e.g. "METFORMIN 500 mg."; pending = only in the drug box, not saved yet */
+  matched: z.array(z.object({ name: z.string(), pending: z.boolean() })),
+  labs: z.array(DrugLabLabSchema),
+});
+export type DrugLabItem = z.infer<typeof DrugLabItemSchema>;
+export const AgentDrugLabResponseSchema = z.object({
+  hn: z.string(),
+  /** the patient's latest visit; null = none */
+  vn: z.string().nullable(),
+  /** matching active items, in admin order */
+  items: z.array(DrugLabItemSchema),
+});
+export type AgentDrugLabResponse = z.infer<typeof AgentDrugLabResponseSchema>;
+
 /** `GET /api/agent/open-visit?machine=<hostname>`: HN of the visit this PC opened last in HOSxP; null = none, or not certain. */
 export const AgentOpenVisitResponseSchema = z.object({ hn: z.string().nullable() });
 export type AgentOpenVisitResponse = z.infer<typeof AgentOpenVisitResponseSchema>;
