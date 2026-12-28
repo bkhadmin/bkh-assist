@@ -2,7 +2,7 @@ import type { AgentDrugLabResponse, ApiError, DrugLabItem } from "@bkh/shared";
 import { isAgentAuthorized } from "@/lib/agent-auth";
 import { assistQuery } from "@/lib/assist";
 import { touchMachine } from "@/lib/check-store";
-import { matchDrugs } from "@/lib/drug-lab/match";
+import { matchDrugs, matchHistory } from "@/lib/drug-lab/match";
 import { hisQuery } from "@/lib/his";
 import { PENDING_DRUG, normalizeDrugText } from "@/lib/rdu/rules";
 
@@ -10,6 +10,23 @@ const error = (status: number, body: ApiError) => Response.json(body, { status }
 
 /** The patient's latest visit. Proven on bkhosxp 2026-11-06: ref on ovst.ix_hn (~100 rows per patient). */
 const LATEST_VISIT = "SELECT vn FROM ovst WHERE hn = ? ORDER BY vstdate DESC, vsttime DESC LIMIT 1";
+
+/**
+ * The patient's drugs given within the last ? months, one row per drug with the day given last. Proven on bkhosxp
+ * 2026-12-28 (12 months, patients with ~1,700 opitemrece rows): 45–56 ms cold, 7 ms warm, ref on opitemrece.ix_hn,
+ * eq_ref on drugitems PRIMARY.
+ */
+const HISTORY = `SELECT d.name, d.strength, d.generic_name, DATE_FORMAT(MAX(o.vstdate), '%Y-%m-%d') AS last
+  FROM opitemrece o JOIN drugitems d ON d.icode = o.icode
+  WHERE o.hn = ? AND o.vstdate >= CURDATE() - INTERVAL ? MONTH
+  GROUP BY o.icode`;
+
+/** "YYYY-MM-DD" `months` months before today (server local date). */
+const monthsAgo = (months: number) => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - months);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 /**
  * The visit's drugs: saved in opitemrece, plus the drug-box icode as pending ('' = none, joins nothing), same as
@@ -38,7 +55,7 @@ const RESULTS = (n: number) => `SELECT code, date, value FROM (
 const LABS = (n: number) => `SELECT lab_items_code AS code, TRIM(lab_items_name) AS name, NULLIF(TRIM(lab_items_unit), '') AS unit
   FROM lab_items WHERE lab_items_code IN (${Array(n).fill("?").join(", ")})`;
 
-type ItemRow = { id: string | number; drug: string; lab_codes: string[]; result_count: number };
+type ItemRow = { id: string | number; drug: string; lab_codes: string[]; result_count: number; history_months: number };
 type DrugRow = { name: string; strength: string | null; generic_name: string | null; pending: number | string };
 type LabRow = { code: string | number; name: string | null; unit: string | null };
 type ResultRow = { code: string | number; date: string; value: string };
@@ -61,7 +78,7 @@ export async function GET(req: Request) {
   if (machineId == null) return error(503, { error: "assist_unavailable" });
   let defs: ItemRow[];
   try {
-    defs = await assistQuery<ItemRow>("SELECT id, drug, lab_codes, result_count FROM drug_lab_items WHERE is_active ORDER BY drug, id");
+    defs = await assistQuery<ItemRow>("SELECT id, drug, lab_codes, result_count, history_months FROM drug_lab_items WHERE is_active ORDER BY drug, id");
   } catch {
     return error(503, { error: "assist_unavailable" });
   }
@@ -74,12 +91,20 @@ export async function GET(req: Request) {
     ]);
     if (!visit) return Response.json({ hn, vn: null, items: [] } satisfies AgentDrugLabResponse);
     const vn = String(visit.vn);
+    const months = Math.max(...defs.map((d) => d.history_months));
+    const [visitDrugs, history] = await Promise.all([
+      hisQuery<DrugRow>(VISIT_DRUGS, [vn, pending ? String(pending.icode) : ""]),
+      months > 0 ? hisQuery<DrugRow & { last: string }>(HISTORY, [hn, months]) : [],
+    ]);
     // pending may come back as a string (bigNumberStrings)
-    const drugs = (await hisQuery<DrugRow>(VISIT_DRUGS, [vn, pending ? String(pending.icode) : ""])).map((d) => ({
-      ...d,
-      pending: Number(d.pending) === 1,
-    }));
-    const hits = defs.map((d) => ({ d, matched: matchDrugs(d.drug, drugs) })).filter((x) => x.matched.length);
+    const drugs = visitDrugs.map((d) => ({ ...d, pending: Number(d.pending) === 1 }));
+    // the visit (or the drug box) first; the drug history only when neither has the drug
+    const hits = defs
+      .map((d) => {
+        const now = matchDrugs(d.drug, drugs);
+        return { d, matched: now.length || !d.history_months ? now : matchHistory(d.drug, history, monthsAgo(d.history_months)) };
+      })
+      .filter((x) => x.matched.length);
     if (!hits.length) return Response.json({ hn, vn, items: [] } satisfies AgentDrugLabResponse);
 
     const codes = [...new Set(hits.flatMap((x) => x.d.lab_codes))];

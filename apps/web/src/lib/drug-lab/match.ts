@@ -22,9 +22,22 @@ export function matchDrugs(text: string, drugs: (DrugRow & { pending: boolean })
   const out = new Map<string, boolean>();
   for (const d of drugs) {
     if (!drugMatches(text, d)) continue;
-    // strength "-" = none set
-    const name = `${d.name} ${d.strength?.trim() === "-" ? "" : (d.strength ?? "")}`.replace(/\s+/g, " ").trim();
+    const name = displayName(d);
     out.set(name, (out.get(name) ?? true) && d.pending);
   }
   return [...out].map(([name, pending]) => ({ name, pending }));
 }
+
+/** The patient's drug history (one row per drug, `last` = "YYYY-MM-DD" given last) matching `text` on or after `since`. */
+export function matchHistory(text: string, history: (DrugRow & { last: string })[], since: string): { name: string; pending: false; lastDate: string }[] {
+  const recent = history.filter((h) => h.last >= since);
+  return matchDrugs(text, recent.map((h) => ({ ...h, pending: false }))).map(({ name }) => ({
+    name,
+    pending: false as const,
+    // several icodes can share a display name: the latest of them
+    lastDate: recent.filter((h) => drugMatches(text, h) && displayName(h) === name).map((h) => h.last).sort().at(-1)!,
+  }));
+}
+
+/** "name strength" as matchDrugs shows it; strength "-" = none set. */
+const displayName = (d: DrugRow) => `${d.name} ${d.strength?.trim() === "-" ? "" : (d.strength ?? "")}`.replace(/\s+/g, " ").trim();

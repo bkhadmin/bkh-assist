@@ -13,7 +13,7 @@ const MAX_LABS = 10;
 /** Create (initial = null) or edit a drug-lab item. The server re-validates the drug text, lab codes and count. */
 export function DrugLabForm({ initial, labs, drugs }: { initial: DrugLabRow | null; labs: LabOption[]; drugs: DrugRow[] }) {
   const router = useRouter();
-  const ids = { drug: useId(), drugList: useId(), drugHint: useId(), labFilter: useId(), count: useId() };
+  const ids = { drug: useId(), drugList: useId(), drugHint: useId(), labFilter: useId(), count: useId(), history: useId() };
   const [drug, setDrug] = useState(initial?.drug ?? "");
   const [selected, setSelected] = useState<string[]>(initial?.labCodes ?? []);
   const [filter, setFilter] = useState("");
@@ -39,6 +39,7 @@ export function DrugLabForm({ initial, labs, drugs }: { initial: DrugLabRow | nu
         drug,
         labCodes: selected,
         resultCount: Number(form.get("result_count")),
+        historyMonths: Number(form.get("history_months")),
         isActive,
       }).catch((): ActionResult => ({ ok: false, error: "บันทึกไม่สำเร็จ" }));
       if (res.ok && !initial) router.push("/admin/drug-lab");
@@ -81,6 +82,11 @@ export function DrugLabForm({ initial, labs, drugs }: { initial: DrugLabRow | nu
           <label htmlFor={ids.count} className="block text-sm font-medium">จำนวนผลล่าสุด (ครั้ง)</label>
           <input id={ids.count} name="result_count" type="number" required min={1} max={20} step={1} defaultValue={initial?.resultCount ?? 5} className={field} />
           <p className="text-sm text-muted">agent แสดงผลที่รายงานแล้วของแต่ละแล็บ 1–20 ครั้งล่าสุดเป็นกราฟ</p>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor={ids.history} className="block text-sm font-medium">ดูประวัติการได้ยาย้อนหลัง (เดือน)</label>
+          <input id={ids.history} name="history_months" type="number" required min={0} max={120} step={1} defaultValue={initial?.historyMonths ?? 12} className={field} />
+          <p className="text-sm text-muted">ขึ้นป้ายเมื่อเคยได้ยานี้ภายในช่วงนี้ แม้ visit นี้ยังไม่ได้สั่ง · 0 = ดูเฉพาะ visit ล่าสุดและช่องสั่งยา</p>
         </div>
 
         <fieldset className="col-span-full space-y-2">

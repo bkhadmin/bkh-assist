@@ -138,7 +138,9 @@ function Topbar() {
   // Drug-lab: only when a drug of the visit (or in the drug box) has labs to check; amber while one is only in the drug box
   const drugLabs = s.drugLab.state === "ok" ? s.drugLab.items : [];
   const drugPending = drugLabs.filter((i) => i.matched.length > 0 && i.matched.every((m) => m.pending));
-  const drugWhy = drugLabs.map((i) => `${i.drug} (${i.labs.map((l) => l.name).join(", ")})${drugPending.includes(i) ? " ยังไม่บันทึก" : ""}`).join(" / ");
+  const drugWhy = drugLabs
+    .map((i) => `${i.drug} (${i.labs.map((l) => l.name).join(", ")})${drugPending.includes(i) ? " ยังไม่บันทึก" : i.matched.every((m) => m.lastDate) ? " จากประวัติ" : ""}`)
+    .join(" / ");
   // Refill: the patient's unfinished plans, as much as this PC's module may see
   const { level, notices } = s.notices.state === "ok" ? s.notices : { level: "none", notices: [] };
   const noticeTexts = level === "none" ? [] : notices.map((n) => noticeText(n, today()));

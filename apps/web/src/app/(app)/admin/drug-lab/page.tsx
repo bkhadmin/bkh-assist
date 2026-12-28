@@ -13,7 +13,7 @@ export default function DrugLabPage() {
     <>
       <PageHeader
         title="แล็บของยา"
-        description="ยาที่เภสัชกรต้องดูแล็บก่อนจ่าย เช่น metformin กับ eGFR เมื่อ visit ล่าสุดของผู้ป่วยมียานี้ (บันทึกแล้วหรือพิมพ์อยู่ในช่องสั่งยา) agent จะแสดงป้ายพร้อมกราฟผลแล็บล่าสุด"
+        description="ยาที่เภสัชกรต้องดูแล็บก่อนจ่าย เช่น metformin กับ eGFR เมื่อ visit ล่าสุดของผู้ป่วยมียานี้ (บันทึกแล้วหรือพิมพ์อยู่ในช่องสั่งยา) หรือเคยได้ยานี้ภายในช่วงประวัติที่ตั้งไว้ agent จะแสดงป้ายพร้อมกราฟผลแล็บล่าสุด"
         actions={
           <Link href="/admin/drug-lab/new" className={btnPrimary}>
             เพิ่มรายการ
@@ -48,7 +48,7 @@ async function DrugLabList() {
                   {r.drug}
                 </Link>
                 <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted">
-                  แล็บ {r.labCodes.map(labName).join(", ")} · ผล {r.resultCount} ครั้งล่าสุด
+                  แล็บ {r.labCodes.map(labName).join(", ")} · ผล {r.resultCount} ครั้งล่าสุด · {r.historyMonths ? `ประวัติยา ${r.historyMonths} เดือน` : "เฉพาะ visit ล่าสุด"}
                   {!r.isActive && <Badge>ปิดอยู่</Badge>}
                 </div>
               </div>

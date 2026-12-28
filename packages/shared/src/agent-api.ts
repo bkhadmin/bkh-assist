@@ -224,7 +224,8 @@ export type AgentOpportunitiesResponse = z.infer<typeof AgentOpportunitiesRespon
 /**
  * `GET /api/agent/drug-lab?hn=<hn>&machine=<hostname>[&drug=<text in HOSxP's drug box>]`: for the top bar's drug-lab
  * badge. Admin items pair a drug (matched inside drugitems.name / generic_name) with labs; an item is returned only
- * when the patient's latest visit has a matching drug, saved or in the drug box. Only drug names, dates and values.
+ * when the patient's latest visit has a matching drug, saved or in the drug box, or the patient was given it within the
+ * item's history months. Only drug names, dates and values.
  */
 export const DrugLabResultSchema = z.object({
   /** order date, "YYYY-MM-DD" (HIS local date) */
@@ -245,8 +246,11 @@ export const DrugLabItemSchema = z.object({
   id: z.number(),
   /** the admin's drug text, e.g. "metformin" */
   drug: z.string(),
-  /** the visit's drugs that matched, e.g. "METFORMIN 500 mg."; pending = only in the drug box, not saved yet */
-  matched: z.array(z.object({ name: z.string(), pending: z.boolean() })),
+  /**
+   * the drugs that matched, e.g. "METFORMIN 500 mg."; pending = only in the drug box, not saved yet. When neither the
+   * visit nor the drug box has it, the patient's drug history within the item's months: lastDate = "YYYY-MM-DD" given last
+   */
+  matched: z.array(z.object({ name: z.string(), pending: z.boolean(), lastDate: z.string().optional() })),
   labs: z.array(DrugLabLabSchema),
 });
 export type DrugLabItem = z.infer<typeof DrugLabItemSchema>;
