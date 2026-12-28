@@ -13,10 +13,11 @@ import { REFILL_MODULE, type RduHit, type RefillContext, type RefillDue, type Re
 import type { AlertState, LabView, Panel, RefillContactCommand, RefillListResult, SaveCheck, ServerSetting, ServicePoint, TopbarStatus, Warning } from "../shared/alert-state";
 import { Checker, type CheckOutcome } from "./checker";
 import { loadConfig, normalizeServerUrl, saveServerUrl, type AgentConfig } from "./config";
+import { relaunchElevated } from "./elevate";
 import { ModuleConfig, REFRESH_MS } from "./module-config";
 import { HN_DRAWN, isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
 import { watchLabTicks } from "./lab-tick";
-import { fetchAuthen, fetchOpenHn, fetchOpportunities, fetchRdu, fetchRefillNotices, fetchRlu, refill, refillList, servicePoint, testServer } from "./lab";
+import { fetchAuthen, fetchDrugLab, fetchOpenHn, fetchOpportunities, fetchRdu, fetchRefillNotices, fetchRlu, refill, refillList, servicePoint, testServer } from "./lab";
 import { LabWindow } from "./lab-window";
 import { LockedHn } from "./locked-hn";
 import { TopbarWindow } from "./topbar-window";
@@ -35,6 +36,12 @@ const SHOT_DIR = args.find((a) => a.startsWith("--shot-dir="))?.slice("--shot-di
 
 // the demo may run next to the real agent; only the real agent is single-instance
 if (!DEMO && !app.requestSingleInstanceLock()) app.quit();
+// not elevated (Start menu, restart after an update): let the installer's logon task start us elevated
+else if (!DEMO && app.isPackaged && !w.isElevated()) {
+  app.releaseSingleInstanceLock(); // the elevated copy must get the lock
+  if (relaunchElevated(join(app.getPath("userData"), "elevate-try"))) app.exit(0);
+  else app.requestSingleInstanceLock();
+}
 app.setAppUserModelId("bkh_assist.agent");
 
 let tray: Tray | null = null; // module-level: a Tray that gets garbage-collected disappears
@@ -143,12 +150,25 @@ async function runDemo(cfg: AgentConfig) {
         { code: "RDU.ASTHMA_ICS", label: "โรคหืด ไม่ได้ยาสูดสเตียรอยด์", criteria: "ICD-10 J45–J46 ควรได้ยาสูดสเตียรอยด์ (เป้าหมาย ≥ 80%)", drugs: [], dx: ["J45.9"] },
       ],
     };
+    // made-up drug-lab items: a saved drug with two labs (a ">90" bound, one never tested), one only typed in the drug box
+    const drugLab = {
+      state: "ok" as const,
+      items: [
+        { id: 1, drug: "metformin", matched: [{ name: "METFORMIN TAB 500 mg.", pending: false }], labs: [
+          { code: "EGFR", name: "eGFR", unit: "mL/min/1.73m2", results: [{ date: "2026-10-01", value: "52.4" }, { date: "2026-06-15", value: "58.2" }, { date: "2026-02-20", value: "66.0" }, { date: "2025-10-08", value: "74.5" }, { date: "2025-05-12", value: ">90" }] },
+          { code: "UACR", name: "Urine albumin/creatinine", unit: "mg/g", results: [] },
+        ] },
+        { id: 2, drug: "spironolactone", matched: [{ name: "SPIRONOLACTONE TAB 25 mg.", pending: true }], labs: [
+          { code: "K", name: "Potassium", unit: "mmol/L", results: [{ date: "2026-10-01", value: "hemolyzed" }, { date: "2026-06-15", value: "4.8" }] },
+        ] },
+      ],
+    };
     const pendingHit = { code: "RDU.NSAID_DUP", label: "ใช้ยา NSAIDs ซ้ำซ้อน", criteria: "ไม่ควรได้ยา NSAIDs ตั้งแต่ 2 ชนิดพร้อมกัน (เป้าหมาย ≤ 5%)", drugs: [{ name: "Ibuprofen", strength: "400 mg", qty: 20, units: "เม็ด", howto: null, pending: false }, { name: "Diclofenac", strength: "25 mg", qty: null, units: null, howto: null, pending: true }], dx: [] };
     const notices: RefillNotice[] = [
       { planId: 1, status: "booked", round: 2, rounds: 3, due: "2026-12-22", owed: false, start: "2026-11-27", end: "2027-01-26", items: [{ name: "METFORMIN TAB 500 mg.", units: "เม็ด", left: 70 }, { name: "SIMVASTATIN TAB 20 mg.", units: "เม็ด", left: 35 }] },
       { planId: 2, status: "verified", round: 2, rounds: 2, due: "2026-12-29", owed: false, start: "2026-11-30", end: "2027-01-28", items: [{ name: "AMLODIPINE TAB 5 mg.", units: "เม็ด", left: 30 }] },
     ];
-    const barDemo: TopbarStatus = { hn: DEMO_HN, panel: null, update: "0.2.0", refill: true, refillWatch: true, notices: { state: "ok", level: "pharmacy", notices: [] }, refillList: { state: "ok", count: 0, urgent: false }, blind: false, save, authen: noAuthen, rlu, rdu, opps };
+    const barDemo: TopbarStatus = { hn: DEMO_HN, panel: null, update: "0.2.0", refill: true, refillWatch: true, notices: { state: "ok", level: "pharmacy", notices: [] }, refillList: { state: "ok", count: 0, urgent: false }, blind: false, save, authen: noAuthen, rlu, rdu, drugLab, opps };
     const bars: Record<string, Partial<TopbarStatus>> = {
       "0-topbar": {},
       "0-topbar-pharmacy": { notices: { state: "ok", level: "pharmacy", notices }, refillList: { state: "ok", count: 6, urgent: true } },
@@ -198,7 +218,7 @@ async function runDemo(cfg: AgentConfig) {
     lab.update({ hn: DEMO_HN, panel: "authen", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-authen.png"), (await lab.capture()).toPNG());
-    lab.update({ hn: DEMO_HN, panel: "settings", save, settings: demoSettings, server: { url: "http://10.10.10.159:3020", state: "saved" }, version: app.getVersion(), rlu, rdu, opps, authen: noAuthen });
+    lab.update({ hn: DEMO_HN, panel: "settings", save, settings: demoSettings, server: { url: "http://10.10.10.159:85", state: "saved" }, version: app.getVersion(), rlu, rdu, opps, authen: noAuthen });
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-settings.png"), (await lab.capture()).toPNG());
     lab.update({ hn: DEMO_HN, panel: "ofc", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
@@ -213,6 +233,10 @@ async function runDemo(cfg: AgentConfig) {
     lab.update({ hn: DEMO_HN, panel: "rdu", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-rdu.png"), (await lab.capture()).toPNG());
+    lab.update({ hn: DEMO_HN, panel: "drugLab", save, settings: demoSettings, rlu, rdu, drugLab, opps, authen: noAuthen });
+    await new Promise((r) => setTimeout(r, 400));
+    writeFileSync(join(SHOT_DIR, "0-druglab.png"), (await lab.capture()).toPNG());
+    writeFileSync(join(SHOT_DIR, "0-druglab-bottom.png"), (await lab.capture("document.querySelector('.body').scrollTo(0, 9999)")).toPNG());
     lab.close();
     await new Promise((r) => setTimeout(r, 300));
     const refillView: LabView = { hn: DEMO_HN, panel: "refill", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen };
@@ -285,10 +309,10 @@ app.whenReady().then(async () => {
   // Sticky top bar (replaces the tray icon): shows the HN HOSxP displays right now.
   // On a new HN it also fetches that patient's RLU items and "จัดเก็บ" opportunities (once per HN, again after a save of that patient).
   // Their buttons open a separate window: centred, or for RLU a dropdown under its badge.
-  let bar: TopbarStatus = { hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } };
+  let bar: TopbarStatus = { hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, drugLab: { state: "loading" }, opps: { state: "loading" } };
   let settings: ServicePoint = { state: "loading" };
   let server: ServerSetting = { url: cfg.serverUrl, state: "idle" };
-  const view = () => ({ hn: bar.hn, panel: bar.panel!, save: bar.save, settings, server, version: app.getVersion(), rlu: bar.rlu, rdu: bar.rdu, opps: bar.opps, authen: bar.authen, notices: bar.notices });
+  const view = () => ({ hn: bar.hn, panel: bar.panel!, save: bar.save, settings, server, version: app.getVersion(), rlu: bar.rlu, rdu: bar.rdu, drugLab: bar.drugLab, opps: bar.opps, authen: bar.authen, notices: bar.notices });
   const showSettings = (next: ServicePoint) => {
     settings = next;
     if (lab.isOpen() && bar.panel === "settings") lab.update(view());
@@ -307,6 +331,14 @@ app.whenReady().then(async () => {
     const asked = ++noticesAsked;
     const r = await fetchRefillNotices(cfg, hn);
     if (bar.hn === hn && asked === noticesAsked) setBar({ notices: r ? { state: "ok", ...r } : { state: "error" } });
+  };
+  // Drug-lab badge: asked again whenever the drug box changes (its drug may match too); only the newest answer counts.
+  let drugText = ""; // HOSxP's drug box as last read (see checkDrug)
+  let drugLabAsked = 0;
+  const loadDrugLab = async (hn: string) => {
+    const asked = ++drugLabAsked;
+    const items = await fetchDrugLab(cfg, hn, drugText || undefined);
+    if (bar.hn === hn && asked === drugLabAsked) setBar({ drugLab: items ? { state: "ok", items } : { state: "error" } });
   };
   // The pharmacy's due list, for its panel and for the count on the bar. One request at a time, in order: an older
   // answer never replaces a newer one. A refused call says nothing about the list, so the count stays.
@@ -331,6 +363,7 @@ app.whenReady().then(async () => {
       fetchAuthen(cfg, hn).then((a) => bar.hn === hn && setBar({ authen: a ? { state: "ok", ...a } : { state: "error" } })),
       fetchRlu(cfg, hn).then((items) => bar.hn === hn && setBar({ rlu: items ? { state: "ok", items } : { state: "error" } })),
       fetchRdu(cfg, hn).then((hits) => bar.hn === hn && setBar({ rdu: hits ? { state: "ok", hits } : { state: "error" } })),
+      loadDrugLab(hn),
       refreshOpps(),
       loadNotices(hn),
     ]).finally(() => loading.delete(hn));
@@ -354,7 +387,7 @@ app.whenReady().then(async () => {
   // Settings panel: a new server address is tested first, then kept in agent.json and used at once (no restart).
   const changeServer = async (input: string) => {
     const url = normalizeServerUrl(input);
-    if (!url) return showServer({ url: cfg.serverUrl, state: "error", message: "ที่อยู่ไม่ถูกต้อง ตัวอย่าง http://10.10.10.159:3020" });
+    if (!url) return showServer({ url: cfg.serverUrl, state: "error", message: "ที่อยู่ไม่ถูกต้อง ตัวอย่าง http://10.10.10.159:85" });
     if (url === cfg.serverUrl) return showServer({ url, state: "idle" });
     showServer({ url: cfg.serverUrl, state: "testing" });
     const problem = await testServer(cfg, url);
@@ -433,7 +466,6 @@ app.whenReady().then(async () => {
   // RDU before saving: the text in HOSxP's "ชื่อยา / ค่าบริการ" box is checked against the visit's rules. A rule warns
   // once per patient until the box is emptied (cleared and re-entered = warn again, as in TopStickly); rules the saved
   // drugs already hit are on the RDU badge, not a pre-save warning.
-  let drugText = "";
   const warned = new Set<string>();
   const checkDrug = async () => {
     let t: string | undefined;
@@ -446,6 +478,7 @@ app.whenReady().then(async () => {
     if (t === undefined || t === drugText || (t && bar.rdu.state === "loading")) return;
     drugText = t;
     const hn = bar.hn;
+    if (hn) void loadDrugLab(hn); // emptied too: a drug only typed there no longer matches
     if (!t) return warned.clear();
     if (!hn) return;
     const hits = await fetchRdu(cfg, hn, t);
@@ -471,7 +504,7 @@ app.whenReady().then(async () => {
     if (hn !== undefined && hn !== bar.hn) {
       // undefined: HOSxP busy, keep the last HN
       if (!bar.panel || !ownPanel(bar.panel)) lab.close(); // the open results belonged to the previous patient
-      setBar({ hn, notices: { state: "loading" }, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
+      setBar({ hn, notices: { state: "loading" }, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, drugLab: { state: "loading" }, opps: { state: "loading" } });
       loading.clear(); // a fetch started before the user left and came back may have dropped some results: fetch again
       drugText = ""; // the box is checked again for the new patient
       warned.clear();

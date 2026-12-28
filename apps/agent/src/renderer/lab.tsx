@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import type { RduHit } from "@bkh/shared";
+import type { DrugLabItem, RduHit } from "@bkh/shared";
 import type { AlertOpportunity, LabView, Panel, RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 import { daysAgo, thaiDate } from "./dates";
+import { labNumber } from "./lab-value";
 import { baht, priceSum } from "./money";
 import { Refill } from "./refill";
 import { RefillDueList } from "./refill-list";
@@ -212,6 +213,91 @@ function Rdu({ rdu }: { rdu: LabView["rdu"] }) {
   );
 }
 
+/** One lab's trend: results oldest -> newest left to right, each point labelled; "<5"/">90" plotted hollow at the number. */
+function LabTrend({ lab }: { lab: DrugLabItem["labs"][number] }) {
+  const unit = lab.unit ? ` ${lab.unit}` : "";
+  const pts = [...lab.results].reverse().flatMap((r) => {
+    const n = labNumber(r.value);
+    return n ? [{ ...r, ...n }] : [];
+  });
+  // shortcut: evenly spaced by order, not by date (labels never collide); a time axis if gaps start to matter
+  const STEP = 96, TOP = 24, PLOT = 60, H = TOP + PLOT + 30;
+  const nums = pts.map((p) => p.num);
+  const [lo, hi] = nums.length && Math.min(...nums) !== Math.max(...nums) ? [Math.min(...nums), Math.max(...nums)] : [nums[0] - 1, nums[0] + 1];
+  const x = (i: number) => 12 + STEP / 2 + i * STEP;
+  const y = (n: number) => TOP + ((hi - n) / (hi - lo)) * PLOT;
+  return (
+    <div className="druglab-lab">
+      <h3>
+        {lab.name}
+        {lab.unit && <small> ({lab.unit})</small>}
+      </h3>
+      {lab.results.length === 0 ? (
+        <p className="rlu-none">ยังไม่เคยตรวจ</p>
+      ) : (
+        <div className="druglab-row">
+          {pts.length > 0 && (
+            <svg className="trend" width={pts.length * STEP + 24} height={H} role="img" aria-label={`กราฟ ${lab.name}: ${pts.map((p) => `${thaiDate(p.date)} ${p.value}`).join(", ")}`}>
+              <line className="axis" x1={0} x2={pts.length * STEP + 24} y1={TOP + PLOT + 8} y2={TOP + PLOT + 8} />
+              {pts.length > 1 && <polyline className="line" points={pts.map((p, i) => `${x(i)},${y(p.num)}`).join(" ")} />}
+              {pts.map((p, i) => (
+                <g key={i}>
+                  <title>{`${thaiDate(p.date)}: ${p.value}${unit}`}</title>
+                  <circle className={p.bound ? "pt bound" : "pt"} cx={x(i)} cy={y(p.num)} r={4.5} />
+                  <text className="val" x={x(i)} y={y(p.num) - 10} textAnchor="middle">{p.value}</text>
+                  <text className="date" x={x(i)} y={H - 4} textAnchor="middle">{thaiDate(p.date)}</text>
+                </g>
+              ))}
+            </svg>
+          )}
+          <table className="rlu-results druglab-results">
+            <tbody>
+              {lab.results.map((r, i) => (
+                <tr key={i}>
+                  <td>{thaiDate(r.date)}</td>
+                  <td className="muted">{daysAgo(r.date)} วัน</td>
+                  <td className="num">
+                    <span className="value">{r.value}</span>
+                    {labNumber(r.value) ? unit && <span className="muted">{unit}</span> : <small className="muted"> ไม่อยู่ในกราฟ</small>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {pts.some((p) => p.bound) && <p className="druglab-note">จุดกลวง = ค่าเกินช่วงที่วัดได้ (เช่น &gt;90) วางไว้ที่ตัวเลขนั้น</p>}
+    </div>
+  );
+}
+
+/** Drugs of the latest visit (or in HOSxP's drug box) whose labs must be checked: the matched drugs, then each lab's trend. */
+function DrugLab({ drugLab: d }: { drugLab: LabView["drugLab"] }) {
+  if (!d || d.state === "loading") return <Msg>กำลังตรวจ…</Msg>;
+  if (d.state === "error") return <Msg>{ERROR}</Msg>;
+  if (d.items.length === 0) return <Msg>visit ล่าสุดของคนไข้นี้ไม่มียาที่ต้องดูผลแล็บ</Msg>;
+  return (
+    <ul className="druglab">
+      {d.items.map((it) => (
+        <li key={it.id}>
+          <p className="druglab-drugs">
+            <span className="cat">{it.drug}</span>
+            {it.matched.map((m, i) => (
+              <span key={i} className="druglab-drug">
+                {m.name}
+                {m.pending && <span className="pending">ยังไม่บันทึก</span>}
+              </span>
+            ))}
+          </p>
+          {it.labs.map((l) => (
+            <LabTrend key={l.code} lab={l} />
+          ))}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const CloseX = () => (
   <button className="close" title="ปิด (Esc)" aria-label="ปิด" onClick={() => window.bkhLab.close()}>
     <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
@@ -329,7 +415,7 @@ function ServerForm({ server }: { server: NonNullable<LabView["server"]> }) {
       <fieldset disabled={busy}>
         <legend>ที่อยู่ server</legend>
         <div className="server-row">
-          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://10.10.10.159:3020" aria-label="ที่อยู่ server" spellCheck={false} />
+          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://10.10.10.159:85" aria-label="ที่อยู่ server" spellCheck={false} />
           <button type="submit" className="primary" disabled={busy || !text.trim() || text.trim() === server.url}>
             {busy ? "กำลังทดสอบ…" : "ทดสอบและบันทึก"}
           </button>
@@ -390,6 +476,7 @@ const PANELS: Record<Exclude<LabView["panel"], "warn">, { title: string; foot: s
   refill: { title: "Refill · แบ่งจ่ายยาเป็นงวด", foot: "วันนัดเลี่ยงวันหยุดใน HOSxP และใช้วันออกคลินิกจากประวัตินัด 180 วัน · งวดสุดท้ายได้ยาที่เหลือทั้งหมด · ระบบไม่แก้รายการยาใน HOSxP" },
   refillNotice: { title: "Refill · ยาที่ยังจ่ายไม่ครบ", foot: "ดูอย่างเดียว · ห้องยาเป็นผู้บันทึกการจ่าย · มีข้อสงสัยให้สอบถามห้องยา" },
   refillList: { title: "นัด refill ที่ต้องติดตาม", foot: "นัดที่ถึงกำหนดตามจำนวนวันที่ admin ตั้งไว้ ที่เลยกำหนดแล้ว และแผนก่อนวันนี้ที่ยังไม่ได้ลงนัด · แสดงเฉพาะ HN" },
+  drugLab: { title: "ยา · แล็บที่ต้องดูผล", foot: "ยาจาก visit ล่าสุดและช่องสั่งยาใน HOSxP · ผลแล็บล่าสุดตามจำนวนที่ admin ตั้งไว้ · กราฟเรียงจากเก่า (ซ้าย) ไปใหม่ (ขวา)" },
   ppb: { title: "PPB · ผลงานพื้นฐานที่ยังไม่ได้บันทึกปีงบนี้", foot: "บริการพื้นฐานที่ต้องบันทึกปีละครั้ง (นับเป็นผลงาน PPB) · ประเมินจากปีงบประมาณปัจจุบัน" },
 };
 
@@ -426,6 +513,8 @@ function Lab() {
           <Save save={v.save} />
         ) : v.panel === "rdu" ? (
           <Rdu rdu={v.rdu} />
+        ) : v.panel === "drugLab" ? (
+          <DrugLab drugLab={v.drugLab} />
         ) : v.panel === "refill" ? (
           <Refill key={v.hn} />
         ) : v.panel === "refillNotice" ? (

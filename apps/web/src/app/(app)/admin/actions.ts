@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { assistExecute, assistQuery, assistTransaction } from "@/lib/assist";
+import { hisQuery } from "@/lib/his";
 import { ConditionSchema, NO_VALUE_OPS, type Condition } from "@/lib/opportunities/conditions";
 import { getSource } from "@/lib/opportunities/sources";
 import { RDU_RULES } from "@/lib/rdu/rules";
@@ -316,6 +317,61 @@ export async function deleteRluItem(code: string): Promise<ActionResult> {
   await requireAdmin();
   await assistExecute("DELETE FROM rlu_items WHERE code = $1", [code]);
   revalidatePath("/admin/rlu", "layout");
+  return { ok: true };
+}
+
+const DrugLabInput = z.object({
+  id: z.number().int().positive().nullable(),
+  drug: z.string().trim().min(2, "ชื่อยาต้องยาว 2–100 ตัวอักษร").max(100, "ชื่อยาต้องยาว 2–100 ตัวอักษร"),
+  // trust boundary: bound as SQL params on HIS by /api/agent/drug-lab
+  labCodes: z.array(z.string().trim().regex(/^[0-9]{1,9}$/, "รหัสแล็บต้องเป็นตัวเลข")).min(1, "ต้องเลือกแล็บอย่างน้อย 1 รายการ").max(10, "เลือกแล็บได้ไม่เกิน 10 รายการ"),
+  resultCount: z.number("ใส่จำนวนครั้ง").int("ใส่จำนวนครั้งเป็นเลขเต็ม").min(1, "ใส่ได้ 1–20 ครั้ง").max(20, "ใส่ได้ 1–20 ครั้ง"),
+  isActive: z.boolean(),
+});
+
+/** Create (id = null) or update a drug-lab item. Every lab code must exist in HOSxP's lab_items. */
+export async function saveDrugLabItem(input: z.input<typeof DrugLabInput>): Promise<ActionResult> {
+  await requireAdmin();
+  const p = DrugLabInput.safeParse(input);
+  if (!p.success) return fail(p.error.issues[0].message);
+  const { id, drug, resultCount, isActive } = p.data;
+  const labCodes = [...new Set(p.data.labCodes)];
+  const found = await hisQuery<{ code: number | string }>(
+    `SELECT lab_items_code AS code FROM lab_items WHERE lab_items_code IN (${labCodes.map(() => "?").join(", ")})`,
+    labCodes,
+  );
+  const known = new Set(found.map((r) => String(r.code)));
+  const missing = labCodes.filter((c) => !known.has(c));
+  if (missing.length) return fail(`ไม่พบรหัสแล็บใน HOSxP: ${missing.join(", ")}`);
+  if (id == null) {
+    await assistExecute("INSERT INTO drug_lab_items (drug, lab_codes, result_count, is_active) VALUES ($1, $2::text[], $3, $4)", [
+      drug,
+      labCodes,
+      resultCount,
+      isActive,
+    ]);
+  } else {
+    const { rowCount } = await assistExecute(
+      "UPDATE drug_lab_items SET drug = $2, lab_codes = $3::text[], result_count = $4, is_active = $5, updated_at = now() WHERE id = $1",
+      [id, drug, labCodes, resultCount, isActive],
+    );
+    if (!rowCount) return fail("ไม่พบรายการนี้");
+  }
+  revalidatePath("/admin/drug-lab", "layout");
+  return { ok: true };
+}
+
+export async function setDrugLabActive(id: number, isActive: boolean): Promise<ActionResult> {
+  await requireAdmin();
+  await assistExecute("UPDATE drug_lab_items SET is_active = $2, updated_at = now() WHERE id = $1", [Number(id), Boolean(isActive)]);
+  revalidatePath("/admin/drug-lab", "layout");
+  return { ok: true };
+}
+
+export async function deleteDrugLabItem(id: number): Promise<ActionResult> {
+  await requireAdmin();
+  await assistExecute("DELETE FROM drug_lab_items WHERE id = $1", [Number(id)]);
+  revalidatePath("/admin/drug-lab", "layout");
   return { ok: true };
 }
 
