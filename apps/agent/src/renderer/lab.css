@@ -311,4 +311,7 @@ td { padding: 10px 18px; border-top: 1px solid var(--border); font-variant-numer
 .trend .chg { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; } /* no good/bad colour: up is bad for some labs, good for others */
 .druglab-results { flex: 0 1 auto; margin: 0; width: auto; background: var(--surface); }
 .druglab-results .num .muted { margin-left: 4px; font-size: 12px; }
+.druglab-results th { padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; border-bottom: 1px solid var(--border); }
+.druglab-results th.num { text-align: right; }
+.druglab-results thead + tbody tr:first-child td { border-top: 0; }
 .druglab-note { margin-top: 4px; font-size: 12px; color: var(--muted); }

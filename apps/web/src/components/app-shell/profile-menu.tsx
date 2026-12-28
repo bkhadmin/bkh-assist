@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { clearPersistedFilters } from "@/lib/persisted-filter";
 import { Icon } from "./icons";
-import { adminSection } from "./nav-items";
+import { adminSection, sidebarAdmin } from "./nav-items";
 
 // Thai leading vowels (เ แ โ ใ ไ) are written before the consonant; skip them so "เอก" gives "อ", not "เ".
 const initial = (name: string) => ([...name.trim()].find((c) => !/[เแโใไ]/.test(c)) ?? "?").toUpperCase();
@@ -23,6 +23,7 @@ export function ProfileMenu({ name, admin = false, signOut }: { name: string; ad
   const adminId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => sidebarAdmin.set(admin), [admin]);
 
   useEffect(() => {
     const menu = menuRef.current;

@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { Icon } from "./icons";
-import { adminSection, navItems, type NavItem, type NavLink, type NavSection } from "./nav-items";
+import { adminSection, navItems, sidebarAdmin, type NavItem, type NavLink, type NavSection } from "./nav-items";
 import { ThemeSwitch } from "./theme-switch";
 import { SIDEBAR_KEY } from "./ui-prefs";
 
@@ -325,10 +325,11 @@ function ActiveNavList(props: NavProps) {
   return <NavList {...props} pathname={usePathname()} />;
 }
 
-function filterItems(query: string): NavItem[] {
+function filterItems(query: string, admin: boolean): NavItem[] {
+  const all = admin ? [...navItems, adminSection] : navItems;
   const q = query.trim().toLowerCase();
-  if (!q) return navItems;
-  return navItems.flatMap((item) => {
+  if (!q) return all;
+  return all.flatMap((item) => {
     if (item.label.toLowerCase().includes(q)) return [item];
     if (!("children" in item)) return [];
     const children = item.children.filter((c) => c.label.toLowerCase().includes(q));
@@ -337,7 +338,8 @@ function filterItems(query: string): NavItem[] {
 }
 
 function NavList({ collapsed, query, onNavigate, pathname }: NavProps & { pathname: string | null }) {
-  const items = filterItems(query);
+  const admin = useSyncExternalStore(sidebarAdmin.subscribe, sidebarAdmin.get, () => false);
+  const items = filterItems(query, admin);
   return (
     <nav aria-label="เมนูหลัก" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-6">
       {items.length === 0 ? (

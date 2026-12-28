@@ -254,6 +254,14 @@ function LabTrend({ lab }: { lab: DrugLabItem["labs"][number] }) {
             </svg>
           )}
           <table className="rlu-results druglab-results">
+            <thead>
+              <tr>
+                <th scope="col">วันที่</th>
+                <th scope="col">ตรวจมาแล้ว</th>
+                <th scope="col" className="num">ค่า LAB</th>
+                <th scope="col" className="num" title="เทียบกับครั้งก่อน">% +/−</th>
+              </tr>
+            </thead>
             <tbody>
               {lab.results.map((r, i) => (
                 <tr key={i}>
