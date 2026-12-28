@@ -290,6 +290,7 @@ function DrugLab({ drugLab: d }: { drugLab: LabView["drugLab"] }) {
               <span key={i} className="druglab-drug">
                 {m.name}
                 {m.pending && <span className="pending">ยังไม่บันทึก</span>}
+                {m.lastDate && <span className="pending">จากประวัติ ได้ยาล่าสุด {thaiDate(m.lastDate)}</span>}
               </span>
             ))}
           </p>
@@ -480,7 +481,7 @@ const PANELS: Record<Exclude<LabView["panel"], "warn">, { title: string; foot: s
   refill: { title: "Refill · แบ่งจ่ายยาเป็นงวด", foot: "วันนัดเลี่ยงวันหยุดใน HOSxP และใช้วันออกคลินิกจากประวัตินัด 180 วัน · งวดสุดท้ายได้ยาที่เหลือทั้งหมด · ระบบไม่แก้รายการยาใน HOSxP" },
   refillNotice: { title: "Refill · ยาที่ยังจ่ายไม่ครบ", foot: "ดูอย่างเดียว · ห้องยาเป็นผู้บันทึกการจ่าย · มีข้อสงสัยให้สอบถามห้องยา" },
   refillList: { title: "นัด refill ที่ต้องติดตาม", foot: "นัดที่ถึงกำหนดตามจำนวนวันที่ admin ตั้งไว้ ที่เลยกำหนดแล้ว และแผนก่อนวันนี้ที่ยังไม่ได้ลงนัด · แสดงเฉพาะ HN" },
-  drugLab: { title: "ยา · แล็บที่ต้องดูผล", foot: "ยาจาก visit ล่าสุดและช่องสั่งยาใน HOSxP · ผลแล็บล่าสุดตามจำนวนที่ admin ตั้งไว้ · กราฟเรียงจากเก่า (ซ้าย) ไปใหม่ (ขวา)" },
+  drugLab: { title: "ยา · แล็บที่ต้องดูผล", foot: "ยาจาก visit ล่าสุด ช่องสั่งยาใน HOSxP หรือประวัติการได้ยาตามที่ admin ตั้งไว้ · ผลแล็บล่าสุดตามจำนวนที่ admin ตั้งไว้ · กราฟเรียงจากเก่า (ซ้าย) ไปใหม่ (ขวา)" },
   ppb: { title: "PPB · ผลงานพื้นฐานที่ยังไม่ได้บันทึกปีงบนี้", foot: "บริการพื้นฐานที่ต้องบันทึกปีละครั้ง (นับเป็นผลงาน PPB) · ประเมินจากปีงบประมาณปัจจุบัน" },
 };
 

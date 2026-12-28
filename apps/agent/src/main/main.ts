@@ -161,6 +161,9 @@ async function runDemo(cfg: AgentConfig) {
         { id: 2, drug: "spironolactone", matched: [{ name: "SPIRONOLACTONE TAB 25 mg.", pending: true }], labs: [
           { code: "K", name: "Potassium", unit: "mmol/L", results: [{ date: "2026-10-01", value: "hemolyzed" }, { date: "2026-06-15", value: "4.8" }] },
         ] },
+        { id: 3, drug: "allopurinol", matched: [{ name: "ALLOPURINOL TAB 100 mg.", pending: false, lastDate: "2026-08-20" }], labs: [
+          { code: "CR", name: "Creatinine", unit: "mg/dl", results: [{ date: "2026-08-20", value: "1.32" }, { date: "2026-02-11", value: "1.18" }] },
+        ] },
       ],
     };
     const pendingHit = { code: "RDU.NSAID_DUP", label: "ใช้ยา NSAIDs ซ้ำซ้อน", criteria: "ไม่ควรได้ยา NSAIDs ตั้งแต่ 2 ชนิดพร้อมกัน (เป้าหมาย ≤ 5%)", drugs: [{ name: "Ibuprofen", strength: "400 mg", qty: 20, units: "เม็ด", howto: null, pending: false }, { name: "Diclofenac", strength: "25 mg", qty: null, units: null, howto: null, pending: true }], dx: [] };

@@ -326,6 +326,7 @@ const DrugLabInput = z.object({
   // trust boundary: bound as SQL params on HIS by /api/agent/drug-lab
   labCodes: z.array(z.string().trim().regex(/^[0-9]{1,9}$/, "รหัสแล็บต้องเป็นตัวเลข")).min(1, "ต้องเลือกแล็บอย่างน้อย 1 รายการ").max(10, "เลือกแล็บได้ไม่เกิน 10 รายการ"),
   resultCount: z.number("ใส่จำนวนครั้ง").int("ใส่จำนวนครั้งเป็นเลขเต็ม").min(1, "ใส่ได้ 1–20 ครั้ง").max(20, "ใส่ได้ 1–20 ครั้ง"),
+  historyMonths: z.number("ใส่จำนวนเดือน").int("ใส่จำนวนเดือนเป็นเลขเต็ม").min(0, "ใส่ได้ 0–120 เดือน").max(120, "ใส่ได้ 0–120 เดือน"),
   isActive: z.boolean(),
 });
 
@@ -334,7 +335,7 @@ export async function saveDrugLabItem(input: z.input<typeof DrugLabInput>): Prom
   await requireAdmin();
   const p = DrugLabInput.safeParse(input);
   if (!p.success) return fail(p.error.issues[0].message);
-  const { id, drug, resultCount, isActive } = p.data;
+  const { id, drug, resultCount, historyMonths, isActive } = p.data;
   const labCodes = [...new Set(p.data.labCodes)];
   const found = await hisQuery<{ code: number | string }>(
     `SELECT lab_items_code AS code FROM lab_items WHERE lab_items_code IN (${labCodes.map(() => "?").join(", ")})`,
@@ -344,16 +345,17 @@ export async function saveDrugLabItem(input: z.input<typeof DrugLabInput>): Prom
   const missing = labCodes.filter((c) => !known.has(c));
   if (missing.length) return fail(`ไม่พบรหัสแล็บใน HOSxP: ${missing.join(", ")}`);
   if (id == null) {
-    await assistExecute("INSERT INTO drug_lab_items (drug, lab_codes, result_count, is_active) VALUES ($1, $2::text[], $3, $4)", [
+    await assistExecute("INSERT INTO drug_lab_items (drug, lab_codes, result_count, is_active, history_months) VALUES ($1, $2::text[], $3, $4, $5)", [
       drug,
       labCodes,
       resultCount,
       isActive,
+      historyMonths,
     ]);
   } else {
     const { rowCount } = await assistExecute(
-      "UPDATE drug_lab_items SET drug = $2, lab_codes = $3::text[], result_count = $4, is_active = $5, updated_at = now() WHERE id = $1",
-      [id, drug, labCodes, resultCount, isActive],
+      "UPDATE drug_lab_items SET drug = $2, lab_codes = $3::text[], result_count = $4, is_active = $5, history_months = $6, updated_at = now() WHERE id = $1",
+      [id, drug, labCodes, resultCount, isActive, historyMonths],
     );
     if (!rowCount) return fail("ไม่พบรายการนี้");
   }

@@ -246,14 +246,14 @@ export async function listRluItems(): Promise<RluRow[]> {
   }));
 }
 
-export type DrugLabRow = { id: number; drug: string; labCodes: string[]; resultCount: number; isActive: boolean };
+export type DrugLabRow = { id: number; drug: string; labCodes: string[]; resultCount: number; historyMonths: number; isActive: boolean };
 
 /** Drug-lab items in agent order (see db/migrations/202612281000_drug_lab.sql). */
 export async function listDrugLabItems(): Promise<DrugLabRow[]> {
-  const rows = await assistQuery<{ id: string; drug: string; lab_codes: string[]; result_count: number; is_active: boolean }>(
-    "SELECT id, drug, lab_codes, result_count, is_active FROM drug_lab_items ORDER BY drug, id",
+  const rows = await assistQuery<{ id: string; drug: string; lab_codes: string[]; result_count: number; history_months: number; is_active: boolean }>(
+    "SELECT id, drug, lab_codes, result_count, history_months, is_active FROM drug_lab_items ORDER BY drug, id",
   );
-  return rows.map((r) => ({ id: Number(r.id), drug: r.drug, labCodes: r.lab_codes, resultCount: r.result_count, isActive: r.is_active }));
+  return rows.map((r) => ({ id: Number(r.id), drug: r.drug, labCodes: r.lab_codes, resultCount: r.result_count, historyMonths: r.history_months, isActive: r.is_active }));
 }
 
 export type LabOption = { code: string; name: string; unit: string | null; active: boolean };
