@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { LabView, Panel, RefillCommand, RefillContactCommand, RefillListResult, RefillResult } from "../shared/alert-state";
 
 /** DIP, including the transparent shadow margin. */
-const SIZES: Record<Panel, { width: number; height: number }> = { save: { width: 760, height: 560 }, rlu: { width: 760, height: 560 }, opps: { width: 760, height: 560 }, ppb: { width: 760, height: 560 }, rdu: { width: 760, height: 560 }, warn: { width: 600, height: 400 }, authen: { width: 480, height: 320 }, settings: { width: 520, height: 540 }, ofc: { width: 560, height: 440 }, refill: { width: 1080, height: 700 }, refillNotice: { width: 600, height: 440 }, refillList: { width: 860, height: 700 } };
+const SIZES: Record<Panel, { width: number; height: number }> = { save: { width: 760, height: 560 }, rlu: { width: 760, height: 560 }, opps: { width: 760, height: 560 }, ppb: { width: 760, height: 560 }, rdu: { width: 760, height: 560 }, drugLab: { width: 900, height: 600 }, warn: { width: 600, height: 400 }, authen: { width: 480, height: 320 }, settings: { width: 520, height: 540 }, ofc: { width: 560, height: 440 }, refill: { width: 1080, height: 700 }, refillNotice: { width: 600, height: 440 }, refillList: { width: 860, height: 700 } };
 
 export class LabWindow {
   private win: BrowserWindow | null = null;

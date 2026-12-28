@@ -77,7 +77,7 @@ function SaveBadge({ save: c, screenHn, active, onClick }: { save: SaveCheck; sc
 }
 
 function Topbar() {
-  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, opps: { state: "loading" } });
+  const [s, setS] = useState<TopbarStatus>({ hn: null, panel: null, update: null, refill: false, refillWatch: false, notices: { state: "loading" }, refillList: { state: "loading" }, blind: false, save: null, authen: { state: "loading" }, rlu: { state: "loading" }, rdu: { state: "loading" }, drugLab: { state: "loading" }, opps: { state: "loading" } });
   const [collapsed, setCollapsed] = useState(false);
   const openedAt = useRef(0);
   useEffect(() => {
@@ -135,6 +135,10 @@ function Topbar() {
     : s.rdu.state === "error" ? "ตรวจ RDU ไม่ได้ (เชื่อมต่อ server ไม่ได้)"
     : rduHits.length ? `เข้าเกณฑ์: ${rduHits.map((h) => h.label).join(", ")}`
     : "ไม่มีรายการที่เข้าเกณฑ์ RDU";
+  // Drug-lab: only when a drug of the visit (or in the drug box) has labs to check; amber while one is only in the drug box
+  const drugLabs = s.drugLab.state === "ok" ? s.drugLab.items : [];
+  const drugPending = drugLabs.filter((i) => i.matched.length > 0 && i.matched.every((m) => m.pending));
+  const drugWhy = drugLabs.map((i) => `${i.drug} (${i.labs.map((l) => l.name).join(", ")})${drugPending.includes(i) ? " ยังไม่บันทึก" : ""}`).join(" / ");
   // Refill: the patient's unfinished plans, as much as this PC's module may see
   const { level, notices } = s.notices.state === "ok" ? s.notices : { level: "none", notices: [] };
   const noticeTexts = level === "none" ? [] : notices.map((n) => noticeText(n, today()));
@@ -179,6 +183,18 @@ function Topbar() {
           <span key={`${s.hn}-${rduTone}-${rduHits.length}`} className={`light ${rduTone}`} />
           RDU
           {rduHits.length > 0 && <span className="count amber">{rduHits.length}</span>}
+        </button>
+      )}
+      {s.hn && drugLabs.length > 0 && (
+        <button
+          className={`lab ${s.panel === "drugLab" ? "active" : ""}`}
+          title={`ยาที่ต้องดูผลแล็บ: ${drugWhy} · คลิกดูกราฟผลแล็บ`}
+          aria-expanded={s.panel === "drugLab"}
+          onClick={() => togglePanel("drugLab")}
+        >
+          {drugPending.length > 0 && <span key={`${s.hn}-${drugPending.map((i) => i.id).join()}`} className="light amber" />}
+          ยา·แล็บ
+          {drugLabs.length > 1 && <span className="count none">{drugLabs.length}</span>}
         </button>
       )}
       {/* the server may know of the pharmacy module before this PC does: a notice is never hidden */}
