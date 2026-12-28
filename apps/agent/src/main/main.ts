@@ -211,7 +211,7 @@ async function runDemo(cfg: AgentConfig) {
     lab.update({ hn: DEMO_HN, panel: "authen", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-authen.png"), (await lab.capture()).toPNG());
-    lab.update({ hn: DEMO_HN, panel: "settings", save, settings: demoSettings, server: { url: "http://10.10.10.159:3020", state: "saved" }, version: app.getVersion(), rlu, rdu, opps, authen: noAuthen });
+    lab.update({ hn: DEMO_HN, panel: "settings", save, settings: demoSettings, server: { url: "http://10.10.10.159:85", state: "saved" }, version: app.getVersion(), rlu, rdu, opps, authen: noAuthen });
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-settings.png"), (await lab.capture()).toPNG());
     lab.update({ hn: DEMO_HN, panel: "ofc", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
@@ -380,7 +380,7 @@ app.whenReady().then(async () => {
   // Settings panel: a new server address is tested first, then kept in agent.json and used at once (no restart).
   const changeServer = async (input: string) => {
     const url = normalizeServerUrl(input);
-    if (!url) return showServer({ url: cfg.serverUrl, state: "error", message: "ที่อยู่ไม่ถูกต้อง ตัวอย่าง http://10.10.10.159:3020" });
+    if (!url) return showServer({ url: cfg.serverUrl, state: "error", message: "ที่อยู่ไม่ถูกต้อง ตัวอย่าง http://10.10.10.159:85" });
     if (url === cfg.serverUrl) return showServer({ url, state: "idle" });
     showServer({ url: cfg.serverUrl, state: "testing" });
     const problem = await testServer(cfg, url);

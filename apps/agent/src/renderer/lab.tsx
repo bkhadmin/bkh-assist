@@ -415,7 +415,7 @@ function ServerForm({ server }: { server: NonNullable<LabView["server"]> }) {
       <fieldset disabled={busy}>
         <legend>ที่อยู่ server</legend>
         <div className="server-row">
-          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://10.10.10.159:3020" aria-label="ที่อยู่ server" spellCheck={false} />
+          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="http://10.10.10.159:85" aria-label="ที่อยู่ server" spellCheck={false} />
           <button type="submit" className="primary" disabled={busy || !text.trim() || text.trim() === server.url}>
             {busy ? "กำลังทดสอบ…" : "ทดสอบและบันทึก"}
           </button>
