@@ -13,6 +13,7 @@ import { REFILL_MODULE, type RduHit, type RefillContext, type RefillDue, type Re
 import type { AlertState, LabView, Panel, RefillContactCommand, RefillListResult, SaveCheck, ServerSetting, ServicePoint, TopbarStatus, Warning } from "../shared/alert-state";
 import { Checker, type CheckOutcome } from "./checker";
 import { loadConfig, normalizeServerUrl, saveServerUrl, type AgentConfig } from "./config";
+import { relaunchElevated } from "./elevate";
 import { ModuleConfig, REFRESH_MS } from "./module-config";
 import { HN_DRAWN, isHosxpWindow, savesHidden, shownDrug, shownHn } from "./hosxp";
 import { watchLabTicks } from "./lab-tick";
@@ -35,6 +36,12 @@ const SHOT_DIR = args.find((a) => a.startsWith("--shot-dir="))?.slice("--shot-di
 
 // the demo may run next to the real agent; only the real agent is single-instance
 if (!DEMO && !app.requestSingleInstanceLock()) app.quit();
+// not elevated (Start menu, restart after an update): let the installer's logon task start us elevated
+else if (!DEMO && app.isPackaged && !w.isElevated()) {
+  app.releaseSingleInstanceLock(); // the elevated copy must get the lock
+  if (relaunchElevated(join(app.getPath("userData"), "elevate-try"))) app.exit(0);
+  else app.requestSingleInstanceLock();
+}
 app.setAppUserModelId("bkh_assist.agent");
 
 let tray: Tray | null = null; // module-level: a Tray that gets garbage-collected disappears
