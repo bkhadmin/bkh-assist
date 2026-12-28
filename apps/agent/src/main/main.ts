@@ -37,10 +37,14 @@ const SHOT_DIR = args.find((a) => a.startsWith("--shot-dir="))?.slice("--shot-di
 // the demo may run next to the real agent; only the real agent is single-instance
 if (!DEMO && !app.requestSingleInstanceLock()) app.quit();
 // not elevated (Start menu, restart after an update): let the installer's logon task start us elevated
-else if (!DEMO && app.isPackaged && !w.isElevated()) {
+let elevateFailed = false;
+if (!DEMO && app.isPackaged && !w.isElevated() && app.hasSingleInstanceLock()) {
   app.releaseSingleInstanceLock(); // the elevated copy must get the lock
   if (relaunchElevated(join(app.getPath("userData"), "elevate-try"))) app.exit(0);
-  else app.requestSingleInstanceLock();
+  else {
+    elevateFailed = true;
+    app.requestSingleInstanceLock();
+  }
 }
 app.setAppUserModelId("bkh_assist.agent");
 
@@ -524,7 +528,7 @@ app.whenReady().then(async () => {
   }, HN_POLL_MS);
   setInterval(() => bar.refill && void askRefillList(null), REFILL_LIST_MS);
 
-  if (!w.isElevated()) log("WARNING: not running as Administrator; saves in an elevated HOSxP are not seen");
+  if (!w.isElevated()) log(`WARNING: not running as Administrator; saves in an elevated HOSxP are not seen${elevateFailed ? " (could not start the logon task; reinstall to fix its permissions)" : ""}`);
   // Say so on the top bar instead of failing silently (checked every few seconds: HOSxP may be restarted elevated).
   const checkBlind = () => {
     try {

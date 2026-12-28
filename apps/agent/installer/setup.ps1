@@ -54,3 +54,12 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal `
   -Settings $settings -Description 'bkh_assist: ตรวจความครบถ้วนของการบันทึกใน HOSxP' -Force | Out-Null
 Write-Output "bkh_assist: logon task '$TaskName' registered"
+# Let users start it too: an agent started unelevated (Start menu, restart after an update) runs this task to come
+# back elevated (apps/agent/src/main/elevate.ts); by default only admins may. GR = read, GX = run, BU = BUILTIN\Users.
+$svc = New-Object -ComObject Schedule.Service
+$svc.Connect()
+$task = $svc.GetFolder('\').GetTask($TaskName)
+$sd = $task.GetSecurityDescriptor(4)   # DACL only
+# Windows stores GRGX as 0x1200a9, so match both: a reinstall must not add it again
+if ($sd -notmatch '\(A;;(GRGX|0x1200a9);;;BU\)') { $task.SetSecurityDescriptor($sd + '(A;;GRGX;;;BU)', 0) }
+Write-Output "bkh_assist: users may start the task"
