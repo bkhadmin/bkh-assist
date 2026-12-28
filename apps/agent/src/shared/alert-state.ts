@@ -1,4 +1,4 @@
-import type { AgentAuthenResponse, Opportunity, RduHit, RefillContactRequest, RefillContext, RefillList, RefillNotices, RefillRequest, RluItem } from "@bkh/shared";
+import type { AgentAuthenResponse, DrugLabItem, Opportunity, RduHit, RefillContactRequest, RefillContext, RefillList, RefillNotices, RefillRequest, RluItem } from "@bkh/shared";
 
 /** A missing / should-have field of a save check. Never contains names/CID. */
 export type AlertItem = { label: string; severity: "error" | "warning" };
@@ -20,7 +20,7 @@ export type AlertState =
 export type SaveCheck = AlertState & { at: string; name: string | null };
 
 /** Which panel of the lab window is open; "rlu" is a dropdown anchored under its top bar badge; "warn" is the warning popup. */
-export type Panel = "save" | "rlu" | "rdu" | "opps" | "ppb" | "ofc" | "authen" | "settings" | "refill" | "refillNotice" | "refillList" | "warn";
+export type Panel = "save" | "rlu" | "rdu" | "opps" | "ppb" | "ofc" | "authen" | "settings" | "refill" | "refillNotice" | "refillList" | "drugLab" | "warn";
 /** A warning popup (any module). Lines starting with "•" are an item's headline, the others its muted detail. */
 export type Warning = { title: string; hn: string | null; lines: string[] };
 /** The settings panel ("ตั้งค่าจุดบริการ"): the modules an admin switched on, and the one this machine uses. */
@@ -51,6 +51,8 @@ export type TopbarStatus = {
   rlu: { state: "loading" } | { state: "error" } | { state: "ok"; items: RluItem[] };
   /** RDU (Rational Drug Use) rules the latest visit's saved drugs/diagnoses hit: the "RDU" badge */
   rdu: { state: "loading" } | { state: "error" } | { state: "ok"; hits: RduHit[] };
+  /** drugs of the latest visit (or in HOSxP's drug box) whose labs must be checked, with their last results: the "ยา·แล็บ" badge */
+  drugLab: { state: "loading" } | { state: "error" } | { state: "ok"; items: DrugLabItem[] };
   /** the patient's latest visit from /api/agent/authen: name, right (hipdata) and NHSO "ปิดสิทธิ" (close); null date = no visit */
   authen: { state: "loading" } | { state: "error" } | ({ state: "ok" } & Omit<AgentAuthenResponse, "hn">);
   /** opportunities (e.g. PP) the patient's latest visit matches: the "จัดเก็บ" badge */
@@ -69,4 +71,4 @@ export type TopbarCommand = { type: "collapse" } | { type: "expand" } | { type: 
 /** What the panel window shows. Sent main -> lab renderer. */
 /** Settings panel: the server address in use and the result of the last change (tested before it is kept). */
 export type ServerSetting = { url: string; state: "idle" | "testing" | "saved" | "error"; message?: string };
-export type LabView = { hn: string | null; panel: Panel; save: SaveCheck | null; settings: ServicePoint; server?: ServerSetting; /** this agent's version, shown in the settings panel */ version?: string; rlu: TopbarStatus["rlu"]; rdu: TopbarStatus["rdu"]; /** the "warn" panel */ warning?: Warning; /** the "refillNotice" panel */ notices?: TopbarStatus["notices"]; opps: TopbarStatus["opps"]; authen: TopbarStatus["authen"]; /** demo screenshots only: this RLU item starts expanded */ demoExpand?: string };
+export type LabView = { hn: string | null; panel: Panel; save: SaveCheck | null; settings: ServicePoint; server?: ServerSetting; /** this agent's version, shown in the settings panel */ version?: string; rlu: TopbarStatus["rlu"]; rdu: TopbarStatus["rdu"]; /** the "warn" panel */ warning?: Warning; /** the "refillNotice" panel */ notices?: TopbarStatus["notices"]; opps: TopbarStatus["opps"]; /** the "drugLab" panel */ drugLab?: TopbarStatus["drugLab"]; authen: TopbarStatus["authen"]; /** demo screenshots only: this RLU item starts expanded */ demoExpand?: string };
