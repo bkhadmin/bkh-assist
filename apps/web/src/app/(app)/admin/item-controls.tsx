@@ -4,9 +4,17 @@ import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { btn } from "@/components/ui/ui";
-import { deleteOpportunity, deleteRluItem, setOpportunityActive, setRluActive, type ActionResult } from "./actions";
+import {
+  deleteDrugLabItem,
+  deleteOpportunity,
+  deleteRluItem,
+  setDrugLabActive,
+  setOpportunityActive,
+  setRluActive,
+  type ActionResult,
+} from "./actions";
 
-/** Active switch and delete button of an admin list item (opportunities, RLU). */
+/** Active switch and delete button of an admin list item (opportunities, RLU, drug labs). */
 
 function ActiveSwitch({ label, isActive, save }: { label: string; isActive: boolean; save: (v: boolean) => Promise<ActionResult> }) {
   const [pending, start] = useTransition();
@@ -79,4 +87,18 @@ export const RluActiveSwitch = ({ code, label, isActive }: Item & { isActive: bo
 
 export const DeleteRluButton = ({ code, label }: Item) => (
   <DeleteButton confirmText={`ลบ "${label}"? agent จะไม่แสดงแล็บนี้อีก และย้อนกลับไม่ได้`} remove={() => deleteRluItem(code)} backHref="/admin/rlu" />
+);
+
+type DrugLabItem = { id: number; drug: string };
+
+export const DrugLabActiveSwitch = ({ id, drug, isActive }: DrugLabItem & { isActive: boolean }) => (
+  <ActiveSwitch label={drug} isActive={isActive} save={(v) => setDrugLabActive(id, v)} />
+);
+
+export const DeleteDrugLabButton = ({ id, drug }: DrugLabItem) => (
+  <DeleteButton
+    confirmText={`ลบ "${drug}"? agent จะไม่แสดงแล็บของยานี้อีก และย้อนกลับไม่ได้`}
+    remove={() => deleteDrugLabItem(id)}
+    backHref="/admin/drug-lab"
+  />
 );

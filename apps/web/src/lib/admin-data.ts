@@ -1,5 +1,7 @@
 import "server-only";
 import { assistQuery } from "@/lib/assist";
+import type { DrugRow } from "@/lib/drug-lab/match";
+import { hisQuery } from "@/lib/his";
 import type { Condition } from "@/lib/opportunities/conditions";
 import { SOURCES, getSource } from "@/lib/opportunities/sources";
 import { getModule, listModules as listCodeModules } from "@/lib/rules/modules";
@@ -243,6 +245,31 @@ export async function listRluItems(): Promise<RluRow[]> {
     sortOrder: r.sort_order,
   }));
 }
+
+export type DrugLabRow = { id: number; drug: string; labCodes: string[]; resultCount: number; isActive: boolean };
+
+/** Drug-lab items in agent order (see db/migrations/202612281000_drug_lab.sql). */
+export async function listDrugLabItems(): Promise<DrugLabRow[]> {
+  const rows = await assistQuery<{ id: string; drug: string; lab_codes: string[]; result_count: number; is_active: boolean }>(
+    "SELECT id, drug, lab_codes, result_count, is_active FROM drug_lab_items ORDER BY drug, id",
+  );
+  return rows.map((r) => ({ id: Number(r.id), drug: r.drug, labCodes: r.lab_codes, resultCount: r.result_count, isActive: r.is_active }));
+}
+
+export type LabOption = { code: string; name: string; unit: string | null; active: boolean };
+
+/** Every HOSxP lab item for the drug-lab picker (744 rows, full scan, ~10 ms on bkhosxp 2026-12-28). */
+export async function labOptions(): Promise<LabOption[]> {
+  const rows = await hisQuery<{ code: number | string; name: string | null; unit: string | null; active: number | string }>(
+    `SELECT lab_items_code AS code, TRIM(lab_items_name) AS name, NULLIF(TRIM(lab_items_unit), '') AS unit, active_status = 'Y' AS active
+     FROM lab_items ORDER BY TRIM(lab_items_name), lab_items_code`,
+    [],
+  );
+  return rows.map((r) => ({ code: String(r.code), name: r.name || String(r.code), unit: r.unit, active: Number(r.active) === 1 }));
+}
+
+/** Active HOSxP drugs, for the drug-lab form's generic-name list and live match count (~635 rows, ~5 ms). */
+export const activeDrugs = () => hisQuery<DrugRow>("SELECT name, generic_name FROM drugitems WHERE istatus = 'Y'", []);
 
 /** Category -> group, keeping the order of the rows (already sorted by category, sort_order). */
 export function groupOpportunities<T extends { category: string; groupName: string | null }>(rows: T[]) {
