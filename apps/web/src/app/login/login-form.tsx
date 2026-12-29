@@ -13,25 +13,37 @@ const focus = "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-v
 function UrlNotice() {
   const sp = useSearchParams();
   const error = sp.get("error");
-  if (error === "pending") return <AuthNotice tone="warning">บัญชีรอการอนุมัติ</AuthNotice>;
+  if (error === "pending") return <AuthNotice tone="warning">บัญชีรอผู้ดูแลระบบอนุมัติ</AuthNotice>;
+  if (sp.get("code") === "no_provider_id") return <AuthNotice tone="danger">บัญชี Health ID นี้ยังไม่มี Provider ID</AuthNotice>;
   if (error) return <AuthNotice tone="danger">เข้าสู่ระบบไม่ได้ ลองใหม่อีกครั้ง</AuthNotice>;
   if (sp.has("logged_out")) return <AuthNotice tone="success">ออกจากระบบแล้ว</AuthNotice>;
   return null;
 }
 
-export function SsoLogin() {
+/** direct: the Provider ID button; central: the central login's URL, or null when it is not set up. */
+export function SsoLogin({ direct, central }: { direct: boolean; central: string | null }) {
   return (
     <div className="space-y-4">
       {/* Reads the URL, so it suspends under cacheComponents; the button stays in the static shell. */}
       <Suspense fallback={null}>
         <UrlNotice />
       </Suspense>
-      <form action={ssoLogin}>
-        <Suspense fallback={null}>
-          <CallbackUrl />
-        </Suspense>
-        <SsoButton />
-      </form>
+      {direct && (
+        <form action={ssoLogin}>
+          <Suspense fallback={null}>
+            <CallbackUrl />
+          </Suspense>
+          <SsoButton />
+        </form>
+      )}
+      {central && (
+        <a
+          href={central}
+          className={`grid h-11 w-full place-items-center rounded-md border border-line bg-surface text-sm font-medium shadow-xs transition-colors hover:bg-accent-soft ${focus}`}
+        >
+          เข้าสู่ระบบผ่านระบบ login กลางของโรงพยาบาล
+        </a>
+      )}
     </div>
   );
 }

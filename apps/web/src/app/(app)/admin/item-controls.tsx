@@ -11,6 +11,8 @@ import {
   setDrugLabActive,
   setOpportunityActive,
   setRluActive,
+  setUserAdmin,
+  setUserApproved,
   type ActionResult,
 } from "./actions";
 
@@ -101,4 +103,12 @@ export const DeleteDrugLabButton = ({ id, drug }: DrugLabItem) => (
     remove={() => deleteDrugLabItem(id)}
     backHref="/admin/drug-lab"
   />
+);
+
+export const UserApprovedSwitch = ({ id, name, approved }: { id: number; name: string; approved: boolean }) => (
+  <ActiveSwitch label={`การอนุมัติ ${name}`} isActive={approved} save={(v) => setUserApproved(id, v)} />
+);
+
+export const UserAdminSwitch = ({ id, name, admin }: { id: number; name: string; admin: boolean }) => (
+  <ActiveSwitch label={`สิทธิ์ผู้ดูแลระบบ ${name}`} isActive={admin} save={(v) => setUserAdmin(id, v)} />
 );

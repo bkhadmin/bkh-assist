@@ -392,3 +392,20 @@ export async function getOverview(): Promise<Overview> {
     topMissing: top.map((t) => ({ label: t.label, n: Number(t.n) })),
   };
 }
+
+export type UserRow = { id: number; name: string; jobPosition: string | null; orgs: string[]; isAdmin: boolean; approved: boolean };
+
+/** Provider ID users, waiting ones first. No Provider ID number or profile: the page does not need them. */
+export async function listUsers(): Promise<UserRow[]> {
+  const rows = await assistQuery<{ id: string; pname: string | null; fname: string; lname: string; job_position: string | null; organizations: { org_name: string | null }[]; role: string; is_approve: boolean }>(
+    "SELECT id, pname, fname, lname, job_position, organizations, role, is_approve FROM users ORDER BY is_approve, fname, lname",
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    name: `${r.pname ?? ""}${r.fname} ${r.lname}`.trim(),
+    jobPosition: r.job_position,
+    orgs: r.organizations.map((o) => o.org_name).filter((n): n is string => Boolean(n)),
+    isAdmin: r.role === "admin",
+    approved: r.is_approve,
+  }));
+}
