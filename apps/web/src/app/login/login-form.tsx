@@ -15,6 +15,7 @@ function UrlNotice() {
   const error = sp.get("error");
   if (error === "pending") return <AuthNotice tone="warning">บัญชีรอผู้ดูแลระบบอนุมัติ</AuthNotice>;
   if (sp.get("code") === "no_provider_id") return <AuthNotice tone="danger">บัญชี Health ID นี้ยังไม่มี Provider ID</AuthNotice>;
+  if (error === "sso_used") return <AuthNotice tone="danger">ลิงก์นี้ใช้เข้าสู่ระบบไปแล้ว เปิดแอปจากระบบ login กลางใหม่อีกครั้ง</AuthNotice>;
   if (error) return <AuthNotice tone="danger">เข้าสู่ระบบไม่ได้ ลองใหม่อีกครั้ง</AuthNotice>;
   if (sp.has("logged_out")) return <AuthNotice tone="success">ออกจากระบบแล้ว</AuthNotice>;
   return null;
