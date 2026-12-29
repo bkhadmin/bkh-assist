@@ -39,8 +39,17 @@ const SQL = `SELECT o.vn AS vn, TRIM(CONCAT(COALESCE(pt.pname, ''), COALESCE(pt.
 // shortcut: the "model 3" icode is fixed, move it to a setting if HOSxP gets a second marker item
 const MODEL3_ICODE = "3003424";
 const MODEL3_VISIT = "SELECT vn, DATE_FORMAT(vstdate, '%Y-%m-%d') AS date FROM opitemrece WHERE hn = ? AND icode = ? ORDER BY vstdate DESC LIMIT 1";
-const MODEL3_DRUGS = `SELECT TRIM(CONCAT(d.name, ' ', COALESCE(d.strength, ''))) AS drug
-  FROM opitemrece o JOIN drugitems d ON d.icode = o.icode WHERE o.vn = ? AND o.qty = 0 ORDER BY d.name`;
+/** The usage text as in refill DRUG_LINES: the dispense row's label lines win over the usage code's. */
+const MODEL3_DRUGS = `SELECT o.hos_guid AS id, o.icode, TRIM(CONCAT(i.name, ' ', COALESCE(i.strength, ''))) AS drug, i.units,
+    NULLIF(TRIM(CONCAT_WS(' ', COALESCE(NULLIF(p.usage_line1, ''), u.name1), COALESCE(NULLIF(p.usage_line2, ''), u.name2),
+      COALESCE(NULLIF(p.usage_line3, ''), u.name3))), '') AS howto
+  FROM opitemrece o
+  JOIN drugitems i ON i.icode = o.icode
+  LEFT JOIN drugusage u ON u.drugusage = o.drugusage
+  LEFT JOIN opi_dispense p ON p.hos_guid = o.hos_guid
+  WHERE o.vn = ? AND o.qty = 0
+  ORDER BY i.name`;
+type Model3Drug = { id: string; icode: string; drug: string; units: string | null; howto: string | null };
 
 type Row = {
   vn: string | null;
@@ -69,7 +78,7 @@ export async function GET(req: Request) {
       hisQuery<Row>(SQL, [hn]),
       hisQuery<{ vn: string; date: string }>(MODEL3_VISIT, [hn, MODEL3_ICODE]),
     ]);
-    const m3Drugs = m3 ? await hisQuery<{ drug: string }>(MODEL3_DRUGS, [m3.vn]) : [];
+    const m3Drugs = m3 ? await hisQuery<Model3Drug>(MODEL3_DRUGS, [m3.vn]) : [];
     const body: AgentAuthenResponse = {
       hn,
       name: row?.name || null,
@@ -89,7 +98,12 @@ export async function GET(req: Request) {
               paid: num(row.paid),
             }
           : null,
-      model3: m3 ? { date: String(m3.date), latest: String(m3.vn) === String(row?.vn), drugs: m3Drugs.map((d) => d.drug) } : null,
+      model3: m3
+        ? {
+            date: String(m3.date), latest: String(m3.vn) === String(row?.vn), drugs: m3Drugs.map((d) => d.drug),
+            items: m3Drugs.map((d) => ({ id: String(d.id), icode: String(d.icode), name: d.drug, units: d.units ?? null, howto: d.howto ?? null })),
+          }
+        : null,
     };
     return Response.json(body);
   } catch (err) {

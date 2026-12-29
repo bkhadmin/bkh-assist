@@ -320,6 +320,53 @@ const CloseX = () => (
 );
 
 /** Warning popup (any module): amber card, its lines ("•" = an item's headline, the rest muted detail), "รับทราบ". */
+/** Model 3 drugs with a quantity box each. Nothing is saved or sent yet: the A-MED API is not out. */
+function Model3({ authen: a }: { authen: LabView["authen"] }) {
+  const [qty, setQty] = useState<Record<string, string>>({});
+  if (a.state === "loading") return <Msg>กำลังโหลด…</Msg>;
+  if (a.state === "error") return <Msg>{ERROR}</Msg>;
+  const m = a.model3;
+  if (!m) return <Msg>คนไข้นี้ไม่มี visit ที่เป็น Model 3</Msg>;
+  if (!m.items.length) return <Msg>visit Model 3 วันที่ {thaiDate(m.date)} ไม่มียาที่สั่งจำนวน 0</Msg>;
+  const filled = m.items.filter((d) => Number(qty[d.id]) > 0).length;
+  return (
+    <div className="refill">
+      <h2>{m.latest ? "visit ล่าสุด" : "visit Model 3 ล่าสุด"} วันที่ {thaiDate(m.date)}{!m.latest && " (ไม่ใช่ visit ล่าสุด)"}</h2>
+      <table className="refill-table">
+        <thead>
+          <tr>
+            <th scope="col">ยา</th>
+            <th scope="col">วิธีใช้</th>
+            <th scope="col" className="num">จำนวน</th>
+          </tr>
+        </thead>
+        <tbody>
+          {m.items.map((d) => (
+            <tr key={d.id}>
+              <td>{d.name}</td>
+              <td>{d.howto ?? <span className="muted">–</span>}</td>
+              <td className="num">
+                <input
+                  type="number" min="1" step="1" value={qty[d.id] ?? ""}
+                  aria-label={`${d.name} จำนวน`}
+                  onChange={(e) => setQty({ ...qty, [d.id]: e.target.value })}
+                />
+                <small>{d.units ?? ""}</small>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="actions">
+        <span className="muted">กรอกแล้ว {filled}/{m.items.length} รายการ</span>
+        <button className="primary" disabled title="รอ API A-MED จาก สปสช.">
+          ส่งไปร้านยา (รอ API)
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Warn({ w }: { w: LabView["warning"] }) {
   return (
     <section className="card warn-card" role="alertdialog" aria-labelledby="lab-title">
@@ -490,6 +537,7 @@ const PANELS: Record<Exclude<LabView["panel"], "warn">, { title: string; foot: s
   refillNotice: { title: "Refill · ยาที่ยังจ่ายไม่ครบ", foot: "ดูอย่างเดียว · ห้องยาเป็นผู้บันทึกการจ่าย · มีข้อสงสัยให้สอบถามห้องยา" },
   refillList: { title: "นัด refill ที่ต้องติดตาม", foot: "นัดที่ถึงกำหนดตามจำนวนวันที่ admin ตั้งไว้ ที่เลยกำหนดแล้ว และแผนก่อนวันนี้ที่ยังไม่ได้ลงนัด · แสดงเฉพาะ HN" },
   drugLab: { title: "ยา · แล็บที่ต้องดูผล", foot: "ยาจาก visit ล่าสุด ช่องสั่งยาใน HOSxP หรือประวัติการได้ยาตามที่ admin ตั้งไว้ · ผลแล็บล่าสุดตามจำนวนที่ admin ตั้งไว้ · กราฟเรียงจากเก่า (ซ้าย) ไปใหม่ (ขวา)" },
+  model3: { title: "Model 3 · ยาที่รับที่ร้านยา", foot: "ยาที่สั่งจำนวน 0 ใน visit ที่มีรายการ model 3 · จำนวนที่กรอกยังไม่ถูกบันทึกหรือส่งไปไหน (รอ API A-MED จาก สปสช.)" },
   ppb: { title: "PPB · ผลงานพื้นฐานที่ยังไม่ได้บันทึกปีงบนี้", foot: "บริการพื้นฐานที่ต้องบันทึกปีละครั้ง (นับเป็นผลงาน PPB) · ประเมินจากปีงบประมาณปัจจุบัน" },
 };
 
@@ -528,6 +576,8 @@ function Lab() {
           <Rdu rdu={v.rdu} />
         ) : v.panel === "drugLab" ? (
           <DrugLab drugLab={v.drugLab} />
+        ) : v.panel === "model3" ? (
+          <Model3 key={v.hn} authen={v.authen} />
         ) : v.panel === "refill" ? (
           <Refill key={v.hn} />
         ) : v.panel === "refillNotice" ? (

@@ -164,14 +164,15 @@ function Topbar() {
       {s.save && <SaveBadge save={s.save} screenHn={s.hn} active={s.panel === "save"} onClick={() => togglePanel("save")} />}
       {s.hn && <CloseBadge authen={s.authen} active={s.panel === "authen"} onClick={() => togglePanel("authen")} />}
       {s.hn && m3 && (
-        <span
-          className="ofc m3"
-          role="status"
-          title={`${m3.latest ? "visit ล่าสุดเป็น Model 3: รับยาที่ร้านยา" : `เคยรับยาแบบ Model 3 ครั้งล่าสุด ${thaiDate(m3.date)} · มารับยาเดิมส่งไปร้านยาได้`}${m3.drugs.length ? ` · ยาร้านยา: ${m3.drugs.join(", ")}` : ""}`}
+        <button
+          className={`ofc m3 ${s.panel === "model3" ? "active" : ""}`}
+          aria-expanded={s.panel === "model3"}
+          onClick={() => togglePanel("model3")}
+          title={`${m3.latest ? "visit ล่าสุดเป็น Model 3: รับยาที่ร้านยา" : `เคยรับยาแบบ Model 3 ครั้งล่าสุด ${thaiDate(m3.date)} · มารับยาเดิมส่งไปร้านยาได้`}${m3.drugs.length ? ` · ยาร้านยา: ${m3.drugs.join(", ")}` : ""} · คลิกดูรายการยา`}
         >
           {m3.latest ? "Model 3 · ร้านยา" : "เคย Model 3"}
           {m3.drugs.length > 0 && <span className="count">{m3.drugs.length}</span>}
-        </span>
+        </button>
       )}
       {s.hn && (
         <button
