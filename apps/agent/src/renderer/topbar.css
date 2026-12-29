@@ -101,8 +101,8 @@ button:focus-visible { outline: 2px solid #ffffff; outline-offset: -2px; }
   gap: 6px; margin-right: 6px; font-size: 12.5px; font-weight: 700; color: #3a2400; background: #ffd27a;
 }
 .ofc:hover, .ofc.active { background: #ffe1a3; }
-.m3 { cursor: help; background: #b8e6c9; color: #0b3b1e; }
-.m3:hover { background: #cdeed9; }
+.m3 { background: #b8e6c9; color: #0b3b1e; }
+.m3:hover, .m3.active { background: #cdeed9; }
 .m3 .count { background: #1f7a45; }
 .ofc .count {
   min-width: 18px; height: 16px; padding: 0 5px; border-radius: 999px; display: inline-grid; place-items: center;

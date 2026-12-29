@@ -76,11 +76,15 @@ function findHnEdit(win: Hwnd): { edit: Hwnd; hn: string } | null | undefined {
 
 /** shownHn's answer for a patient screen whose HN is only drawn: ask the server which visit this PC has open. */
 export const HN_DRAWN = "drawn";
-const DRAWN_FRAME = "TPatientInformationType2Frame";
+/**
+ * Patient areas that show no HN as text: the drawn patient frame (4.69.12.2), and the pharmacy dispensing screen, which
+ * paints the patient in TDispScrollHost; HOSxP locks the visit for this PC when either opens (seen 2026-12-29).
+ */
+const DRAWN_FRAMES = new Set(["TPatientInformationType2Frame", "THOSxPDiepensingDispenseEntryFrame"]);
 
 /** The visible patient area inside a window whose HN cannot be read as text, if any. */
 const findDrawnFrame = (win: Hwnd) =>
-  w.children(win).find((h) => w.className(h) === DRAWN_FRAME && w.isVisible(h) && findHnEdit(h) === null) ?? null;
+  w.children(win).find((h) => DRAWN_FRAMES.has(w.className(h)) && w.isVisible(h) && findHnEdit(h) === null) ?? null;
 
 /** Read the HN shown on a form (used for the saved form); null if none or unreadable. */
 export function readHn(form: Hwnd): string | null {

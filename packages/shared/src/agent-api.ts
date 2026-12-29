@@ -301,11 +301,19 @@ export const AgentAuthenResponseSchema = z.object({
     .default(null),
   /**
    * Model 3 (drugs dispensed by a partner pharmacy): the patient's latest visit carrying HOSxP's "model 3" item.
-   * latest = it is the latest visit; drugs = that visit's drugs ordered with qty 0 (the pharmacy gives them).
+   * latest = it is the latest visit; drugs = that visit's drugs ordered with qty 0 (the pharmacy gives them), as labels;
+   * items = the same drugs in detail for the Model 3 panel (empty from servers before agent 691229.2.0).
    * null = never Model 3. Optional for servers older than the agent.
    */
   model3: z
-    .object({ date: z.string(), latest: z.boolean(), drugs: z.array(z.string()) })
+    .object({
+      date: z.string(),
+      latest: z.boolean(),
+      drugs: z.array(z.string()),
+      items: z
+        .array(z.object({ id: z.string(), icode: z.string(), name: z.string(), units: z.string().nullable(), howto: z.string().nullable() }))
+        .default([]),
+    })
     .nullable()
     .default(null),
 });

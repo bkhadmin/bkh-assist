@@ -145,7 +145,7 @@ async function runDemo(cfg: AgentConfig) {
         { code: "Doctorcheck", label: "ห้องตรวจแพทย์", description: "ตรวจการบันทึกของแพทย์: แพทย์ผู้ตรวจ การวินิจฉัยหลัก และการตรวจร่างกาย" },
       ],
     };
-    const noAuthen = { state: "ok" as const, name: "นายทดสอบ ระบบเตือนสติ", visitDate: "2026-11-06", visitAt: "2026-11-06 08:15", authCode: null, hipdata: "UCS", close: null, model3: { date: "2026-11-06", latest: true, drugs: ["AMLODIPINE 5 mg.", "LOSARTAN TAB 50 mg."] } };
+    const noAuthen = { state: "ok" as const, name: "นายทดสอบ ระบบเตือนสติ", visitDate: "2026-11-06", visitAt: "2026-11-06 08:15", authCode: null, hipdata: "UCS", close: null, model3: { date: "2026-11-06", latest: true, drugs: ["AMLODIPINE 5 mg.", "LOSARTAN TAB 50 mg."], items: [{ id: "demo-1", icode: "0000001", name: "AMLODIPINE 5 mg.", units: "เม็ด", howto: "รับประทานครั้งละ 1 เม็ด วันละ 1 ครั้ง หลังอาหารเช้า" }, { id: "demo-2", icode: "0000002", name: "LOSARTAN TAB 50 mg.", units: "เม็ด", howto: null }] } };
     const opps = { state: "ok" as const, items: [{ code: "PP.COLORECTAL", category: "PP", label: "คัดกรองมะเร็งลำไส้ใหญ่ (FIT)", price: 60, detail: { basis: "อายุ 62 ปี", lastDone: "2024-03-12", due: "ก่อนอายุครบ 71 ปี" } }, { code: "PP.ELDER_FLU", category: "PP", label: "วัคซีนไข้หวัดใหญ่ประจำปี", detail: { basis: "อายุ 62 ปี", lastDone: null, due: "2027-09-30" } }, { code: "PPB.FLUORIDE", category: "PPB", label: "เคลือบฟลูออไรด์ ยังไม่บันทึกปีงบนี้", detail: { basis: "อายุ 8 ปี", lastDone: null, due: "2027-09-30" } }, { code: "OFC.TTM", category: "OFC", label: "แพทย์แผนไทย (นวด ประคบ ยาสมุนไพร)", price: 250 }, { code: "OFC.DENTAL", category: "OFC", label: "ทันตกรรม (ตรวจฟัน ขูดหินปูน อุดฟัน)", price: 1200 }], all: [{ code: "PP.COLORECTAL", category: "PP", label: "คัดกรองมะเร็งลำไส้ใหญ่ (FIT)", price: 60 }, { code: "PP.ELDER_FLU", category: "PP", label: "วัคซีนไข้หวัดใหญ่ประจำปี" }, { code: "PP.UPT", category: "PP", label: "ค่าบริการทดสอบการตั้งครรภ์ (4-ANC-PRT) ยังไม่ได้คิด", price: 75 }, { code: "PP.LIPID_SCREEN", category: "PP", label: "คัดกรองไขมันในเลือด (Total cholesterol + HDL)", price: 160 }] };
     const rdu = {
       state: "ok" as const,
@@ -244,6 +244,9 @@ async function runDemo(cfg: AgentConfig) {
     await new Promise((r) => setTimeout(r, 400));
     writeFileSync(join(SHOT_DIR, "0-druglab.png"), (await lab.capture()).toPNG());
     writeFileSync(join(SHOT_DIR, "0-druglab-bottom.png"), (await lab.capture("document.querySelector('.body').scrollTo(0, 9999)")).toPNG());
+    lab.update({ hn: DEMO_HN, panel: "model3", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen });
+    await new Promise((r) => setTimeout(r, 400));
+    writeFileSync(join(SHOT_DIR, "0-model3.png"), (await lab.capture()).toPNG());
     lab.close();
     await new Promise((r) => setTimeout(r, 300));
     const refillView: LabView = { hn: DEMO_HN, panel: "refill", save, settings: demoSettings, rlu, rdu, opps, authen: noAuthen };
