@@ -16,7 +16,7 @@ const error = (status: number, body: ApiError) => Response.json(body, { status }
  * Proven on bkhosxp 2026-11-06: ovst ref on ix_hn (~100 rows per patient), visit_pttype PRIMARY,
  * nhso_confirm_privilege ref on vn (1 row).
  */
-const SQL = `SELECT TRIM(CONCAT(COALESCE(pt.pname, ''), COALESCE(pt.fname, ''), ' ', COALESCE(pt.lname, ''))) AS name,
+const SQL = `SELECT o.vn AS vn, TRIM(CONCAT(COALESCE(pt.pname, ''), COALESCE(pt.fname, ''), ' ', COALESCE(pt.lname, ''))) AS name,
     DATE_FORMAT(o.vstdate, '%Y-%m-%d') AS date,
     DATE_FORMAT(TIMESTAMP(o.vstdate, o.vsttime), '%Y-%m-%d %H:%i') AS visitAt,
     (SELECT TRIM(vp.auth_code) FROM visit_pttype vp WHERE vp.vn = o.vn AND TRIM(vp.auth_code) <> ''
@@ -32,7 +32,18 @@ const SQL = `SELECT TRIM(CONCAT(COALESCE(pt.pname, ''), COALESCE(pt.fname, ''), 
     (SELECT MAX(x.nhso_confirm_privilege_id) FROM nhso_confirm_privilege x WHERE x.vn = o.vn)
   WHERE pt.hn = ?`;
 
+/**
+ * Model 3: HOSxP's nondrugitems "model 3" on a visit; the drugs a partner pharmacy gives are ordered with qty 0.
+ * Proven on bkhosxp 2026-12-29: 3 ms, ref on ix_icode|ix_hn rowid filter (~65 rows); drugs 1 ms, ref on ix_vn (~31 rows).
+ */
+// shortcut: the "model 3" icode is fixed, move it to a setting if HOSxP gets a second marker item
+const MODEL3_ICODE = "3003424";
+const MODEL3_VISIT = "SELECT vn, DATE_FORMAT(vstdate, '%Y-%m-%d') AS date FROM opitemrece WHERE hn = ? AND icode = ? ORDER BY vstdate DESC LIMIT 1";
+const MODEL3_DRUGS = `SELECT TRIM(CONCAT(d.name, ' ', COALESCE(d.strength, ''))) AS drug
+  FROM opitemrece o JOIN drugitems d ON d.icode = o.icode WHERE o.vn = ? AND o.qty = 0 ORDER BY d.name`;
+
 type Row = {
+  vn: string | null;
   name: string | null;
   date: string | null;
   visitAt: string | null;
@@ -54,7 +65,11 @@ export async function GET(req: Request) {
   const hn = new URL(req.url).searchParams.get("hn")?.trim() ?? "";
   if (!/^\d{1,9}$/.test(hn)) return error(400, { error: "invalid_hn" });
   try {
-    const [row] = await hisQuery<Row>(SQL, [hn]);
+    const [[row], [m3]] = await Promise.all([
+      hisQuery<Row>(SQL, [hn]),
+      hisQuery<{ vn: string; date: string }>(MODEL3_VISIT, [hn, MODEL3_ICODE]),
+    ]);
+    const m3Drugs = m3 ? await hisQuery<{ drug: string }>(MODEL3_DRUGS, [m3.vn]) : [];
     const body: AgentAuthenResponse = {
       hn,
       name: row?.name || null,
@@ -74,6 +89,7 @@ export async function GET(req: Request) {
               paid: num(row.paid),
             }
           : null,
+      model3: m3 ? { date: String(m3.date), latest: String(m3.vn) === String(row?.vn), drugs: m3Drugs.map((d) => d.drug) } : null,
     };
     return Response.json(body);
   } catch (err) {
