@@ -299,6 +299,15 @@ export const AgentAuthenResponseSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * Model 3 (drugs dispensed by a partner pharmacy): the patient's latest visit carrying HOSxP's "model 3" item.
+   * latest = it is the latest visit; drugs = that visit's drugs ordered with qty 0 (the pharmacy gives them).
+   * null = never Model 3. Optional for servers older than the agent.
+   */
+  model3: z
+    .object({ date: z.string(), latest: z.boolean(), drugs: z.array(z.string()) })
+    .nullable()
+    .default(null),
 });
 export type AgentAuthenResponse = z.infer<typeof AgentAuthenResponseSchema>;
 

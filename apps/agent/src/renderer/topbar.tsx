@@ -141,6 +141,8 @@ function Topbar() {
   const drugWhy = drugLabs
     .map((i) => `${i.drug} (${i.labs.map((l) => l.name).join(", ")})${drugPending.includes(i) ? " ยังไม่บันทึก" : i.matched.every((m) => m.lastDate) ? " จากประวัติ" : ""}`)
     .join(" / ");
+  // Model 3: the patient's latest "model 3" visit (drugs from a partner pharmacy)
+  const m3 = s.authen.state === "ok" ? s.authen.model3 : null;
   // Refill: the patient's unfinished plans, as much as this PC's module may see
   const { level, notices } = s.notices.state === "ok" ? s.notices : { level: "none", notices: [] };
   const noticeTexts = level === "none" ? [] : notices.map((n) => noticeText(n, today()));
@@ -161,6 +163,16 @@ function Topbar() {
       )}
       {s.save && <SaveBadge save={s.save} screenHn={s.hn} active={s.panel === "save"} onClick={() => togglePanel("save")} />}
       {s.hn && <CloseBadge authen={s.authen} active={s.panel === "authen"} onClick={() => togglePanel("authen")} />}
+      {s.hn && m3 && (
+        <span
+          className="ofc m3"
+          role="status"
+          title={`${m3.latest ? "visit ล่าสุดเป็น Model 3: รับยาที่ร้านยา" : `เคยรับยาแบบ Model 3 ครั้งล่าสุด ${thaiDate(m3.date)} · มารับยาเดิมส่งไปร้านยาได้`}${m3.drugs.length ? ` · ยาร้านยา: ${m3.drugs.join(", ")}` : ""}`}
+        >
+          {m3.latest ? "Model 3 · ร้านยา" : "เคย Model 3"}
+          {m3.drugs.length > 0 && <span className="count">{m3.drugs.length}</span>}
+        </span>
+      )}
       {s.hn && (
         <button
           className={`lab ${s.panel === "rlu" ? "active" : ""}`}
