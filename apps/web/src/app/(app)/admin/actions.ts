@@ -440,3 +440,18 @@ export async function saveRefillSettings(input: z.input<typeof RefillSettingsInp
   revalidatePath("/admin/refill");
   return { ok: true };
 }
+
+// Users who signed in with Provider ID: an admin approves them and may make them admin. Applies at their next sign-in.
+export async function setUserApproved(id: number, approved: boolean): Promise<ActionResult> {
+  await requireAdmin();
+  await assistExecute("UPDATE users SET is_approve = $2 WHERE id = $1", [Number(id), Boolean(approved)]);
+  revalidatePath("/admin/users");
+  return { ok: true };
+}
+
+export async function setUserAdmin(id: number, admin: boolean): Promise<ActionResult> {
+  await requireAdmin();
+  await assistExecute("UPDATE users SET role = $2 WHERE id = $1", [Number(id), admin ? "admin" : "user"]);
+  revalidatePath("/admin/users");
+  return { ok: true };
+}

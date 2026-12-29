@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { plkhealthEnabled } from "@/auth";
 import { AuthCard, AuthNotice } from "@/components/auth-card/auth-card";
+import { providerIdEnabled } from "@/lib/providerid";
+import { launchUrl, providerLoginEnabled } from "@/lib/providerlogin";
 import { SsoLogin } from "./login-form";
 
 export const metadata: Metadata = { title: "เข้าสู่ระบบ" };
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "เข้าสู่ระบบ" }
 export default function LoginPage() {
   return (
     <AuthCard title="เข้าสู่ระบบ">
-      {plkhealthEnabled ? <SsoLogin /> : <AuthNotice tone="warning">ยังไม่ได้ตั้งค่าการเข้าสู่ระบบ</AuthNotice>}
+      {providerIdEnabled || providerLoginEnabled ? <SsoLogin direct={providerIdEnabled} central={providerLoginEnabled ? launchUrl() : null} /> : <AuthNotice tone="warning">ยังไม่ได้ตั้งค่าการเข้าสู่ระบบ</AuthNotice>}
     </AuthCard>
   );
 }

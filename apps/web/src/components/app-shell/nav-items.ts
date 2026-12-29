@@ -23,6 +23,7 @@ export const adminSection: NavSection = {
   icon: "shield",
   children: [
     { label: "Module และกฎ", href: "/admin/modules" },
+    { label: "ผู้ใช้", href: "/admin/users" },
     { label: "เครื่องที่ติดตั้ง agent", href: "/admin/machines" },
     { label: "โอกาสเพิ่มรายได้", href: "/admin/opportunities" },
     { label: "RLU (แล็บ)", href: "/admin/rlu" },
