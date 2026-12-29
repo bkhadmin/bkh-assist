@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { menuOfPath } from "@/lib/access-rules";
 import { providerIdEnabled } from "@/lib/providerid";
 import { providerLoginEnabled } from "@/lib/providerlogin";
 
@@ -9,7 +10,8 @@ const ADMIN_PATH = /^\/(api\/)?admin(\/|$)/;
 // Route protection for the whole app (Next 16 proxy, Auth.js `auth` wrapper). Every route the matcher
 // lets through needs a session: pages redirect to /login, /api/* gets 401 JSON. Everything under /admin and
 // /api/admin also needs role "admin" (from the JWT, no DB read): pages redirect to /, /api/admin/* gets 403.
-// The admin layout and each admin route handler check again; the proxy is not the only gate.
+// Exception: the grantable menu pages (lib/access-rules.ts MENUS) let any signed-in user through; their layout checks
+// the user's right in the DB. The admin layouts and each admin action check again; the proxy is not the only gate.
 export const proxy = auth((req) => {
   const { pathname, search } = req.nextUrl;
   // Only reached without ?error= / ?logged_out= (see matcher): go straight to Provider ID, keeping callbackUrl, unless the
@@ -21,6 +23,7 @@ export const proxy = auth((req) => {
   const isApi = pathname.startsWith("/api/");
   if (req.auth) {
     if (!ADMIN_PATH.test(pathname) || req.auth.user.role === "admin") return;
+    if (!isApi && menuOfPath(pathname)) return;
     if (isApi) return Response.json({ error: "forbidden" }, { status: 403 });
     return NextResponse.redirect(new URL("/", req.nextUrl));
   }

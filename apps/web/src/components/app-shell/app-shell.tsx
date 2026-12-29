@@ -325,8 +325,12 @@ function ActiveNavList(props: NavProps) {
   return <NavList {...props} pathname={usePathname()} />;
 }
 
-function filterItems(query: string, admin: boolean): NavItem[] {
-  const all = admin ? [...navItems, adminSection] : navItems;
+const NO_LINKS: string[] = []; // one array: useSyncExternalStore needs a stable server snapshot
+const noLinks = () => NO_LINKS;
+
+function filterItems(query: string, allowed: string[]): NavItem[] {
+  const children = adminSection.children.filter((c) => allowed.includes(c.href));
+  const all = children.length ? [...navItems, { ...adminSection, children }] : navItems;
   const q = query.trim().toLowerCase();
   if (!q) return all;
   return all.flatMap((item) => {
@@ -338,7 +342,7 @@ function filterItems(query: string, admin: boolean): NavItem[] {
 }
 
 function NavList({ collapsed, query, onNavigate, pathname }: NavProps & { pathname: string | null }) {
-  const admin = useSyncExternalStore(sidebarAdmin.subscribe, sidebarAdmin.get, () => false);
+  const admin = useSyncExternalStore(sidebarAdmin.subscribe, sidebarAdmin.get, noLinks);
   const items = filterItems(query, admin);
   return (
     <nav aria-label="เมนูหลัก" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-6">

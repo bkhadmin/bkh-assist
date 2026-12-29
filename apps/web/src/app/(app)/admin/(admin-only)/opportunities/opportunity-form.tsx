@@ -5,8 +5,8 @@ import { useId, useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Notice, btnPrimary, field } from "@/components/ui/ui";
 import type { OpportunityRow, SourceOption } from "@/lib/admin-data";
-import { saveOpportunity, type ActionResult } from "../actions";
-import { ConditionsEditor, splitList, toConditions, toRows } from "../conditions-editor";
+import { saveOpportunity, type ActionResult } from "../../actions";
+import { ConditionsEditor, splitList, toConditions, toRows } from "../../conditions-editor";
 
 /** Create (initial = null) or edit an opportunity. The server re-validates every condition. */
 export function OpportunityForm({ initial, categories, sources }: { initial: OpportunityRow | null; categories: string[]; sources: SourceOption[] }) {

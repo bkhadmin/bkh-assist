@@ -2,7 +2,7 @@
 
 import { useActionState, useId } from "react";
 import { Notice, btnPrimary, field } from "@/components/ui/ui";
-import { saveModule, type ActionResult } from "../../actions";
+import { saveModule, type ActionResult } from "../../../actions";
 
 export function ModuleForm({ code, label, description }: { code: string; label: string; description: string }) {
   const ids = { label: useId(), description: useId() };

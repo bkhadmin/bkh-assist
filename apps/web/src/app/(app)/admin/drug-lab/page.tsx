@@ -3,8 +3,10 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { Badge, Card, Empty, PageHeader, btnPrimary, focusRing } from "@/components/ui/ui";
+import { myRights } from "@/lib/access";
 import { labOptions, listDrugLabItems } from "@/lib/admin-data";
 import { DrugLabActiveSwitch } from "../item-controls";
+import { Editable, IfAllowed } from "../menu-guard";
 
 export const metadata: Metadata = { title: "แล็บของยา" };
 
@@ -15,9 +17,11 @@ export default function DrugLabPage() {
         title="แล็บของยา"
         description="ยาที่เภสัชกรต้องดูแล็บก่อนจ่าย เช่น metformin กับ eGFR เมื่อ visit ล่าสุดของผู้ป่วยมียานี้ (บันทึกแล้วหรือพิมพ์อยู่ในช่องสั่งยา) หรือเคยได้ยานี้ภายในช่วงประวัติที่ตั้งไว้ agent จะแสดงป้ายพร้อมกราฟผลแล็บล่าสุด"
         actions={
-          <Link href="/admin/drug-lab/new" className={btnPrimary}>
-            เพิ่มรายการ
-          </Link>
+          <IfAllowed menu="drug-lab" action="add">
+            <Link href="/admin/drug-lab/new" className={btnPrimary}>
+              เพิ่มรายการ
+            </Link>
+          </IfAllowed>
         }
       />
       <Suspense fallback={<p className="text-muted">กำลังโหลด…</p>}>
@@ -30,7 +34,7 @@ export default function DrugLabPage() {
 async function DrugLabList() {
   await connection();
   // lab names are a nicety: the list still shows codes when HOSxP is unreachable
-  const [rows, labs] = await Promise.all([listDrugLabItems(), labOptions().catch(() => [])]);
+  const [rows, labs, rights] = await Promise.all([listDrugLabItems(), labOptions().catch(() => []), myRights()]);
   const labName = (code: string) => labs.find((l) => l.code === code)?.name ?? code;
   return (
     <Card>
@@ -52,7 +56,9 @@ async function DrugLabList() {
                   {!r.isActive && <Badge>ปิดอยู่</Badge>}
                 </div>
               </div>
-              <DrugLabActiveSwitch id={r.id} drug={r.drug} isActive={r.isActive} />
+              <Editable editable={rights["drug-lab"].edit}>
+                <DrugLabActiveSwitch id={r.id} drug={r.drug} isActive={r.isActive} />
+              </Editable>
             </li>
           ))}
         </ul>

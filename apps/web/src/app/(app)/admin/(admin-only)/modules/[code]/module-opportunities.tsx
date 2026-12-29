@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Badge, Notice, btn, btnPrimary, focusRing } from "@/components/ui/ui";
-import { saveModuleOpportunities, type ActionResult } from "../../actions";
+import { saveModuleOpportunities, type ActionResult } from "../../../actions";
 
 type Item = { code: string; label: string; isActive: boolean };
 type Groups = { category: string; groups: { name: string | null; items: Item[] }[] }[];

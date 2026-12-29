@@ -409,3 +409,49 @@ export async function listUsers(): Promise<UserRow[]> {
     approved: r.is_approve,
   }));
 }
+
+export type Cells = { view: boolean; add: boolean; edit: boolean };
+export type AccessData = {
+  positions: { position: string; users: number; rights: Record<string, Cells> }[];
+  users: { id: number; name: string; positions: string[]; own: Record<string, Cells>; fromPosition: Record<string, Cells> }[];
+};
+
+/** RBAC page: every position seen on any user or a grant, the grants by position, and each non-admin user's own grants. */
+export async function listAccess(): Promise<AccessData> {
+  const [users, rows] = await Promise.all([
+    assistQuery<{ id: string; pname: string | null; fname: string; lname: string; is_admin: boolean; positions: string[] }>(
+      `SELECT id, pname, fname, lname, role = 'admin' AS is_admin,
+              ARRAY(SELECT DISTINCT p FROM unnest(array_append(
+                ARRAY(SELECT o->>'job_position' FROM jsonb_array_elements(organizations) o), job_position)) p
+                    WHERE p IS NOT NULL AND p <> '' ORDER BY p) AS positions
+       FROM users ORDER BY fname, lname`,
+    ),
+    assistQuery<{ position: string | null; user_id: string | null; menu: string; can_view: boolean; can_add: boolean; can_edit: boolean }>(
+      "SELECT position, user_id, menu, can_view, can_add, can_edit FROM menu_access",
+    ),
+  ]);
+  const cells = (r: { can_view: boolean; can_add: boolean; can_edit: boolean }): Cells => ({ view: r.can_view, add: r.can_add, edit: r.can_edit });
+  const byPosition = new Map<string, Record<string, Cells>>();
+  for (const r of rows) if (r.position != null) (byPosition.get(r.position) ?? byPosition.set(r.position, {}).get(r.position)!)[r.menu] = cells(r);
+  const counts = new Map<string, number>();
+  for (const u of users) for (const p of u.positions) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const names = [...new Set([...counts.keys(), ...byPosition.keys()])].sort((a, b) => a.localeCompare(b, "th"));
+  return {
+    positions: names.map((position) => ({ position, users: counts.get(position) ?? 0, rights: byPosition.get(position) ?? {} })),
+    // admins have every right, so they are not listed for per-user grants
+    users: users.filter((u) => !u.is_admin).map((u) => {
+      const own: Record<string, Cells> = {};
+      for (const r of rows) if (r.user_id === u.id) own[r.menu] = cells(r);
+      // what the positions alone give, OR-ed like lib/access-rules.ts mergeRights
+      const fromPosition: Record<string, Cells> = {};
+      for (const p of u.positions)
+        for (const [menu, c] of Object.entries(byPosition.get(p) ?? {})) {
+          const f = (fromPosition[menu] ??= { view: false, add: false, edit: false });
+          f.view ||= c.view || c.add || c.edit;
+          f.add ||= c.add;
+          f.edit ||= c.edit;
+        }
+      return { id: Number(u.id), name: `${u.pname ?? ""}${u.fname} ${u.lname}`.trim(), positions: u.positions, own, fromPosition };
+    }),
+  };
+}

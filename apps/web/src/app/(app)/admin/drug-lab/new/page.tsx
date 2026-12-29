@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageHeader } from "@/components/ui/ui";
+import { myRights } from "@/lib/access";
 import { activeDrugs, labOptions } from "@/lib/admin-data";
 import { DrugLabForm } from "../drug-lab-form";
 
@@ -20,6 +22,7 @@ export default function NewDrugLabPage() {
 
 async function Form() {
   await connection();
+  if (!(await myRights())["drug-lab"].add) redirect("/admin/drug-lab");
   const [labs, drugs] = await Promise.all([labOptions(), activeDrugs()]);
   return <DrugLabForm initial={null} labs={labs} drugs={drugs} />;
 }

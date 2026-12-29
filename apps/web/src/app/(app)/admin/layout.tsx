@@ -1,21 +1,7 @@
-import { redirect } from "next/navigation";
-import { connection } from "next/server";
-import { Suspense, type ReactNode } from "react";
-import { auth } from "@/auth";
+import type { ReactNode } from "react";
 
-// Every page under /admin is admin-only. proxy.ts already redirects non-admins; this is the second check.
-// It reads the session cookie, so it sits inside <Suspense> (cacheComponents).
+// No check here: admin-only pages sit in (admin-only)/ with an admin layout, and each grantable menu
+// (drug-lab, rdu, rlu, refill) has a layout that needs its "view" right. proxy.ts is the first gate for both.
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return (
-    <Suspense fallback={null}>
-      <AdminOnly>{children}</AdminOnly>
-    </Suspense>
-  );
-}
-
-async function AdminOnly({ children }: { children: ReactNode }) {
-  await connection(); // auth() uses crypto.getRandomValues: request time only (see user-menu.tsx)
-  const session = await auth();
-  if (session?.user.role !== "admin") redirect("/");
   return children;
 }

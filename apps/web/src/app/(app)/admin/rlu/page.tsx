@@ -3,10 +3,12 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { Badge, Card, Empty, PageHeader, btnPrimary, focusRing } from "@/components/ui/ui";
+import { myRights } from "@/lib/access";
 import { columnLabel, listRluItems } from "@/lib/admin-data";
 import { describe } from "@/lib/opportunities/conditions";
 import { previewSql } from "@/lib/opportunities/sources";
 import { RluActiveSwitch } from "../item-controls";
+import { Editable, IfAllowed } from "../menu-guard";
 
 export const metadata: Metadata = { title: "RLU (แล็บ)" };
 
@@ -17,9 +19,11 @@ export default function RluPage() {
         title="RLU (แล็บ)"
         description="Rational Lab Use: แล็บที่แสดงในป้าย RLU ของ agent พร้อมผล 3 ครั้งล่าสุด ป้ายจะกะพริบเมื่อ visit ล่าสุดของผู้ป่วยเข้าเงื่อนไขของรายการใด"
         actions={
+          <IfAllowed menu="rlu" action="add">
           <Link href="/admin/rlu/new" className={btnPrimary}>
             เพิ่มรายการ
           </Link>
+          </IfAllowed>
         }
       />
       <Suspense fallback={<p className="text-muted">กำลังโหลด…</p>}>
@@ -31,7 +35,7 @@ export default function RluPage() {
 
 async function RluList() {
   await connection();
-  const rows = await listRluItems();
+  const [rows, rights] = await Promise.all([listRluItems(), myRights()]);
   return (
     <Card>
       {rows.length === 0 ? (
@@ -68,7 +72,9 @@ async function RluList() {
                   </details>
                 )}
               </div>
-              <RluActiveSwitch code={r.code} label={r.label} isActive={r.isActive} />
+              <Editable editable={rights.rlu.edit}>
+                <RluActiveSwitch code={r.code} label={r.label} isActive={r.isActive} />
+              </Editable>
             </li>
           ))}
         </ul>
