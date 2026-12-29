@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import { Badge, Card, PageHeader } from "@/components/ui/ui";
 import { assistQuery } from "@/lib/assist";
 import { RDU_RULES } from "@/lib/rdu/rules";
+import { myRights } from "@/lib/access";
+import { Editable } from "../menu-guard";
 import { RduRuleSwitch } from "./rule-switch";
 
 export const metadata: Metadata = { title: "RDU (ยา)" };
@@ -24,6 +26,7 @@ export default function RduPage() {
 
 async function RduList() {
   await connection();
+  const editable = (await myRights()).rdu.edit;
   const off = new Set(
     (await assistQuery<{ rule_code: string }>("SELECT rule_code FROM rdu_settings WHERE NOT is_active")).map((r) => r.rule_code),
   );
@@ -46,7 +49,9 @@ async function RduList() {
                   <pre className="mt-1 overflow-x-auto rounded-md bg-surface-sunken p-2 font-mono text-xs">{r.sql.trim()}</pre>
                 </details>
               </div>
-              <RduRuleSwitch code={r.code} label={r.label} isActive={isActive} />
+              <Editable editable={editable}>
+                <RduRuleSwitch code={r.code} label={r.label} isActive={isActive} />
+              </Editable>
             </li>
           );
         })}

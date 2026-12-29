@@ -3,7 +3,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { Badge, Card, Empty, PageHeader } from "@/components/ui/ui";
 import { listUsers } from "@/lib/admin-data";
-import { UserAdminSwitch, UserApprovedSwitch } from "../item-controls";
+import { UserAdminSwitch, UserApprovedSwitch } from "../../item-controls";
 
 export const metadata: Metadata = { title: "ผู้ใช้" };
 

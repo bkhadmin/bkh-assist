@@ -4,7 +4,7 @@ import { useId, useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { Badge, Notice, ago, btn, btnPrimary, field, focusRing } from "@/components/ui/ui";
 import type { MachineRow } from "@/lib/admin-data";
-import { saveMachine } from "../actions";
+import { saveMachine } from "../../actions";
 
 type ModuleOption = { code: string; label: string; isActive: boolean; hosxpForm: string | null };
 

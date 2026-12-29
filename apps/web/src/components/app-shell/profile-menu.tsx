@@ -16,14 +16,15 @@ const itemClass =
 
 // Sidebar footer: avatar + name; opens a menu upward (expanded) or as a flyout to the right (collapsed rail).
 // Native popover gives top layer (escapes the rail's overflow clipping), click-outside and Esc to close.
-// `admin` adds the admin pages (adminSection) above sign-out; access is still enforced by proxy.ts and the admin layout.
-export function ProfileMenu({ name, admin = false, signOut }: { name: string; admin?: boolean; signOut: () => Promise<void> }) {
+// `adminLinks` (hrefs) adds those admin pages above sign-out; access is still enforced by the pages and actions.
+export function ProfileMenu({ name, adminLinks = [], signOut }: { name: string; adminLinks?: string[]; signOut: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const adminId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => sidebarAdmin.set(admin), [admin]);
+  useEffect(() => sidebarAdmin.set(adminLinks), [adminLinks]);
+  const links = adminSection.children.filter((c) => adminLinks.includes(c.href));
 
   useEffect(() => {
     const menu = menuRef.current;
@@ -104,13 +105,13 @@ export function ProfileMenu({ name, admin = false, signOut }: { name: string; ad
       >
         {/* The name is hidden on the collapsed rail, so the flyout repeats it as a heading. */}
         <p className="hidden truncate px-3 pt-1.5 pb-1 text-xs font-semibold text-muted collapsed:block">{name}</p>
-        {admin && (
+        {links.length > 0 && (
           <>
             <div role="group" aria-labelledby={adminId}>
               <p id={adminId} className="px-3 pt-1.5 pb-1 text-xs font-semibold text-muted">
                 {adminSection.label}
               </p>
-              {adminSection.children.map((link) => (
+              {links.map((link) => (
                 // Client navigation keeps the shell mounted, so close the popover by hand.
                 <Link key={link.href} href={link.href} role="menuitem" tabIndex={-1} onClick={() => menuRef.current?.hidePopover()} className={itemClass}>
                   <Icon name={adminSection.icon} className="size-4 shrink-0 text-muted" />

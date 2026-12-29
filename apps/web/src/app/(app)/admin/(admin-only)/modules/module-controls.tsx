@@ -3,7 +3,7 @@
 import { useOptimistic, useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { btnPrimary } from "@/components/ui/ui";
-import { registerModule, setModuleActive } from "../actions";
+import { registerModule, setModuleActive } from "../../actions";
 
 export function ModuleActiveSwitch({ code, label, isActive }: { code: string; label: string; isActive: boolean }) {
   const [pending, start] = useTransition();

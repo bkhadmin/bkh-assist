@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Switch } from "@/components/ui/switch";
 import { focusRing } from "@/components/ui/ui";
 import type { RuleRow } from "@/lib/admin-data";
-import { saveRule, saveRuleOrder } from "../../actions";
+import { saveRule, saveRuleOrder } from "../../../actions";
 
 /**
  * Rules of one module: switch on/off, choose severity, move up/down.

@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { Badge, PageHeader } from "@/components/ui/ui";
+import { myRights } from "@/lib/access";
 import { listRluItems, sourceOptions } from "@/lib/admin-data";
 import { DeleteRluButton } from "../../item-controls";
+import { Editable } from "../../menu-guard";
 import { RluForm } from "../rlu-form";
 
 export const metadata: Metadata = { title: "แก้ไขรายการ RLU" };
@@ -20,7 +22,9 @@ export default function RluItemPage({ params }: PageProps<"/admin/rlu/[code]">) 
 async function Detail({ params }: { params: PageProps<"/admin/rlu/[code]">["params"] }) {
   await connection();
   const code = decodeURIComponent((await params).code);
-  const r = (await listRluItems()).find((x) => x.code === code);
+  const [items, all] = await Promise.all([listRluItems(), myRights()]);
+  const r = items.find((x) => x.code === code);
+  const rights = all.rlu;
   if (!r) notFound();
 
   return (
@@ -34,9 +38,11 @@ async function Detail({ params }: { params: PageProps<"/admin/rlu/[code]">["para
             {!r.isActive && <Badge>ปิดอยู่</Badge>}
           </span>
         }
-        actions={<DeleteRluButton code={r.code} label={r.label} />}
+        actions={rights.delete && <DeleteRluButton code={r.code} label={r.label} />}
       />
-      <RluForm initial={r} sources={sourceOptions()} />
+      <Editable editable={rights.edit} note>
+        <RluForm initial={r} sources={sourceOptions()} />
+      </Editable>
     </>
   );
 }

@@ -24,6 +24,7 @@ export const adminSection: NavSection = {
   children: [
     { label: "Module และกฎ", href: "/admin/modules" },
     { label: "ผู้ใช้", href: "/admin/users" },
+    { label: "สิทธิ์เมนู", href: "/admin/access" },
     { label: "เครื่องที่ติดตั้ง agent", href: "/admin/machines" },
     { label: "โอกาสเพิ่มรายได้", href: "/admin/opportunities" },
     { label: "RLU (แล็บ)", href: "/admin/rlu" },
@@ -33,14 +34,15 @@ export const adminSection: NavSection = {
   ],
 };
 
-// Whether the sidebar lists adminSection. The session is read on the server by UserMenu, whose ProfileMenu sets this.
-let admin = false;
+// The adminSection links the user may open (all for admins; granted menus for others, lib/access.ts). The session is
+// read on the server by UserMenu, whose ProfileMenu sets this. Hiding a link is cosmetic: pages and actions check rights.
+let admin: string[] = [];
 const listeners = new Set<() => void>();
 export const sidebarAdmin = {
   get: () => admin,
-  set(value: boolean) {
-    if (value === admin) return;
-    admin = value;
+  set(hrefs: string[]) {
+    if (hrefs.join() === admin.join()) return;
+    admin = hrefs;
     listeners.forEach((l) => l());
   },
   subscribe(listener: () => void) {

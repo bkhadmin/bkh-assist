@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { isMenuKey, requireMenu } from "@/lib/access";
 import { assistExecute, assistQuery, assistTransaction } from "@/lib/assist";
 import { hisQuery } from "@/lib/his";
 import { ConditionSchema, NO_VALUE_OPS, type Condition } from "@/lib/opportunities/conditions";
@@ -275,9 +276,9 @@ const RluInput = z.object({
 
 /** Create (isNew) or update an RLU item. The code cannot change after create. */
 export async function saveRluItem(input: z.input<typeof RluInput>): Promise<ActionResult> {
-  await requireAdmin();
   const p = RluInput.safeParse(input);
   if (!p.success) return fail(p.error.issues[0].message);
+  await requireMenu("rlu", p.data.isNew ? "add" : "edit");
   const { isNew, code, label, description, message, sortOrder, isActive } = p.data;
   const conditions: Condition[] = [];
   for (const [i, c] of p.data.conditions.entries()) {
@@ -307,14 +308,14 @@ export async function saveRluItem(input: z.input<typeof RluInput>): Promise<Acti
 }
 
 export async function setRluActive(code: string, isActive: boolean): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("rlu", "edit");
   await assistExecute("UPDATE rlu_items SET is_active = $2, updated_at = now() WHERE code = $1", [code, Boolean(isActive)]);
   revalidatePath("/admin/rlu", "layout");
   return { ok: true };
 }
 
 export async function deleteRluItem(code: string): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("rlu", "delete");
   await assistExecute("DELETE FROM rlu_items WHERE code = $1", [code]);
   revalidatePath("/admin/rlu", "layout");
   return { ok: true };
@@ -332,9 +333,9 @@ const DrugLabInput = z.object({
 
 /** Create (id = null) or update a drug-lab item. Every lab code must exist in HOSxP's lab_items. */
 export async function saveDrugLabItem(input: z.input<typeof DrugLabInput>): Promise<ActionResult> {
-  await requireAdmin();
   const p = DrugLabInput.safeParse(input);
   if (!p.success) return fail(p.error.issues[0].message);
+  await requireMenu("drug-lab", p.data.id == null ? "add" : "edit");
   const { id, drug, resultCount, historyMonths, isActive } = p.data;
   const labCodes = [...new Set(p.data.labCodes)];
   const found = await hisQuery<{ code: number | string }>(
@@ -364,14 +365,14 @@ export async function saveDrugLabItem(input: z.input<typeof DrugLabInput>): Prom
 }
 
 export async function setDrugLabActive(id: number, isActive: boolean): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("drug-lab", "edit");
   await assistExecute("UPDATE drug_lab_items SET is_active = $2, updated_at = now() WHERE id = $1", [Number(id), Boolean(isActive)]);
   revalidatePath("/admin/drug-lab", "layout");
   return { ok: true };
 }
 
 export async function deleteDrugLabItem(id: number): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("drug-lab", "delete");
   await assistExecute("DELETE FROM drug_lab_items WHERE id = $1", [Number(id)]);
   revalidatePath("/admin/drug-lab", "layout");
   return { ok: true };
@@ -412,7 +413,7 @@ export async function saveModuleOpportunities(input: z.input<typeof ModuleOpport
 
 /** RDU rule on/off. The rules live in code (apps/web/src/lib/rdu/rules.ts); a rule without a row is on. */
 export async function setRduActive(code: string, isActive: boolean): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("rdu", "edit");
   if (!RDU_RULES.some((r) => r.code === code)) return fail("ไม่พบกฎนี้");
   await assistExecute(
     `INSERT INTO rdu_settings (rule_code, is_active) VALUES ($1, $2)
@@ -429,7 +430,7 @@ const RefillSettingsInput = z.object({
 
 /** How many days ahead a refill appears in the pharmacy's due list (agent). */
 export async function saveRefillSettings(input: z.input<typeof RefillSettingsInput>): Promise<ActionResult> {
-  await requireAdmin();
+  await requireMenu("refill", "edit");
   const p = RefillSettingsInput.safeParse(input);
   if (!p.success) return fail(p.error.issues[0].message);
   await assistExecute(
@@ -453,5 +454,49 @@ export async function setUserAdmin(id: number, admin: boolean): Promise<ActionRe
   await requireAdmin();
   await assistExecute("UPDATE users SET role = $2 WHERE id = $1", [Number(id), admin ? "admin" : "user"]);
   revalidatePath("/admin/users");
+  return { ok: true };
+}
+
+const MenuAccessInput = z
+  .object({
+    position: z.string().trim().min(1).max(200).nullable(),
+    userId: z.number().int().positive().nullable(),
+    menu: z.string().refine(isMenuKey, "ไม่พบเมนูนี้"),
+    view: z.boolean(),
+    add: z.boolean(),
+    edit: z.boolean(),
+  })
+  .refine((v) => (v.position == null) !== (v.userId == null), "ต้องระบุตำแหน่งหรือผู้ใช้อย่างใดอย่างหนึ่ง");
+
+/**
+ * Set one menu's rights for a position or a user (RBAC). Add or edit implies view. A position with no rights loses its
+ * row; a user row is kept even when empty, because it overrides (denies) the position's rights.
+ */
+export async function setMenuAccess(input: z.input<typeof MenuAccessInput>): Promise<ActionResult> {
+  await requireAdmin();
+  const p = MenuAccessInput.safeParse(input);
+  if (!p.success) return fail(p.error.issues[0].message);
+  const { position, userId, menu, add, edit } = p.data;
+  const view = p.data.view || add || edit;
+  if (position != null && !view) {
+    await assistExecute("DELETE FROM menu_access WHERE position = $1 AND menu = $2", [position, menu]);
+  } else {
+    const target = position != null ? "(position, menu) WHERE position IS NOT NULL" : "(user_id, menu) WHERE user_id IS NOT NULL";
+    await assistExecute(
+      `INSERT INTO menu_access (position, user_id, menu, can_view, can_add, can_edit) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT ${target} DO UPDATE SET can_view = EXCLUDED.can_view, can_add = EXCLUDED.can_add,
+         can_edit = EXCLUDED.can_edit, updated_at = now()`,
+      [position, userId, menu, view, add, edit],
+    );
+  }
+  revalidatePath("/admin/access");
+  return { ok: true };
+}
+
+/** Remove a user's own rights: they go back to their position's rights. */
+export async function clearUserAccess(userId: number): Promise<ActionResult> {
+  await requireAdmin();
+  await assistExecute("DELETE FROM menu_access WHERE user_id = $1", [Number(userId)]);
+  revalidatePath("/admin/access");
   return { ok: true };
 }
