@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { Card, Empty, Notice, PageHeader, btnPrimary, field } from "@/components/ui/ui";
 import { hisQuery } from "@/lib/his";
 import { compareVars, varGroup, type UserVar } from "@/lib/user-var-compare";
+import { OfficerPicker } from "./officer-picker";
 
 export const metadata: Metadata = { title: "เปรียบเทียบการตั้งค่า HOSxP" };
 
@@ -55,21 +56,10 @@ async function Compare({ searchParams }: { searchParams: Promise<Search> }) {
     <>
       <Card>
         <form method="get" className="flex flex-wrap items-end gap-3">
-          {(["a", "b"] as const).map((k, i) => (
-            <label key={k} className="grid w-80 gap-1 text-sm">
-              <span className="text-muted">ผู้ใช้คนที่ {i + 1}</span>
-              <input
-                name={k} list="officers" required autoComplete="off" placeholder="พิมพ์ชื่อหรือ loginname…"
-                defaultValue={(k === "a" ? a : b) ? label((k === "a" ? a : b)!) : (sp[k] ?? "")}
-                className={field}
-              />
-            </label>
-          ))}
-          <datalist id="officers">
-            {officers.map((o) => (
-              <option key={o.login} value={label(o)} />
-            ))}
-          </datalist>
+          {(["a", "b"] as const).map((k, i) => {
+            const o = k === "a" ? a : b;
+            return <OfficerPicker key={k} name={k} label={`ผู้ใช้คนที่ ${i + 1}`} options={officers.map(label)} initial={o ? label(o) : (sp[k] ?? "")} />;
+          })}
           <label className="grid gap-1 text-sm">
             <span className="text-muted">ค้นชื่อค่า</span>
             <input name="q" defaultValue={q} placeholder="เช่น DoctorWorkBench" className={`${field} w-56`} />
