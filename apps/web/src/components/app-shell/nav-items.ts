@@ -26,6 +26,7 @@ export const adminSection: NavSection = {
     { label: "ผู้ใช้", href: "/admin/users" },
     { label: "สิทธิ์เมนู", href: "/admin/access" },
     { label: "เครื่องที่ติดตั้ง agent", href: "/admin/machines" },
+    { label: "เปรียบเทียบการตั้งค่า HOSxP", href: "/admin/user-compare" },
     { label: "โอกาสเพิ่มรายได้", href: "/admin/opportunities" },
     { label: "RLU (แล็บ)", href: "/admin/rlu" },
     { label: "แล็บของยา", href: "/admin/drug-lab" },
