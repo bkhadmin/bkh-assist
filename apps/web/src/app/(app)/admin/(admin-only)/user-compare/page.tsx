@@ -7,13 +7,13 @@ import { compareVars, varGroup, type UserVar } from "@/lib/user-var-compare";
 
 export const metadata: Metadata = { title: "เปรียบเทียบการตั้งค่า HOSxP" };
 
-/** Officers with a login. Never selects the password columns. Proven on bkhosxp 2026-12-30: 336 rows, 7 ms. */
-const OFFICERS = `SELECT officer_login_name AS login, TRIM(officer_name) AS name, officer_active = 'Y' AS active
-  FROM officer WHERE TRIM(officer_login_name) <> '' ORDER BY officer_active = 'Y' DESC, officer_name`;
+/** Active officers with a login. Never selects the password columns. Proven on bkhosxp 2026-12-30: 305 rows, 7 ms. */
+const OFFICERS = `SELECT officer_login_name AS login, TRIM(officer_name) AS name
+  FROM officer WHERE officer_active = 'Y' AND TRIM(officer_login_name) <> '' ORDER BY officer_name`;
 /** One user's settings, oldest first. Proven on bkhosxp 2026-12-30: range on ix_loginname, up to ~1,800 rows per user. */
 const VARS = "SELECT var_name, var_value FROM user_var WHERE loginname = ? ORDER BY user_var_id";
 
-type Officer = { login: string; name: string | null; active: number | string };
+type Officer = { login: string; name: string | null };
 type Search = { a?: string; b?: string; all?: string; q?: string };
 
 export default function UserComparePage({ searchParams }: { searchParams: Promise<Search> }) {
@@ -39,31 +39,37 @@ async function Compare({ searchParams }: { searchParams: Promise<Search> }) {
   } catch {
     return <Notice tone="danger">เชื่อมต่อฐาน HOSxP ไม่ได้</Notice>;
   }
-  // only logins that exist in officer reach the user_var query
-  const pick = (v?: string) => officers.find((o) => o.login === v) ?? null;
+  const label = (o: Officer) => `${o.name || o.login} (${o.login})`;
+  // the box sends the picked label (or a typed login); only logins that exist in officer reach the user_var query
+  const pick = (v?: string) => {
+    const t = (v ?? "").trim();
+    return t ? (officers.find((o) => label(o) === t) ?? officers.find((o) => o.login === t) ?? null) : null;
+  };
   const a = pick(sp.a);
   const b = pick(sp.b);
   const all = sp.all === "1";
   const q = (sp.q ?? "").trim().slice(0, 100);
-  const label = (o: Officer) => `${o.name || o.login} (${o.login})${Number(o.active) ? "" : " · ไม่ใช้งาน"}`;
+  const unknown = [sp.a, sp.b].some((v, i) => (v ?? "").trim() && !(i ? b : a));
 
   return (
     <>
       <Card>
         <form method="get" className="flex flex-wrap items-end gap-3">
           {(["a", "b"] as const).map((k, i) => (
-            <label key={k} className="grid gap-1 text-sm">
+            <label key={k} className="grid w-80 gap-1 text-sm">
               <span className="text-muted">ผู้ใช้คนที่ {i + 1}</span>
-              <select name={k} defaultValue={(k === "a" ? a : b)?.login ?? ""} className={`${field} w-72`} required>
-                <option value="">เลือกผู้ใช้…</option>
-                {officers.map((o) => (
-                  <option key={o.login} value={o.login}>
-                    {label(o)}
-                  </option>
-                ))}
-              </select>
+              <input
+                name={k} list="officers" required autoComplete="off" placeholder="พิมพ์ชื่อหรือ loginname…"
+                defaultValue={(k === "a" ? a : b) ? label((k === "a" ? a : b)!) : (sp[k] ?? "")}
+                className={field}
+              />
             </label>
           ))}
+          <datalist id="officers">
+            {officers.map((o) => (
+              <option key={o.login} value={label(o)} />
+            ))}
+          </datalist>
           <label className="grid gap-1 text-sm">
             <span className="text-muted">ค้นชื่อค่า</span>
             <input name="q" defaultValue={q} placeholder="เช่น DoctorWorkBench" className={`${field} w-56`} />
@@ -74,6 +80,7 @@ async function Compare({ searchParams }: { searchParams: Promise<Search> }) {
           </label>
           <button className={btnPrimary}>เปรียบเทียบ</button>
         </form>
+        {unknown && <p className="mt-2 text-sm text-warning">ไม่พบผู้ใช้ที่พิมพ์ (แสดงเฉพาะผู้ใช้ที่ active) เลือกจากรายการที่ขึ้นตอนพิมพ์</p>}
       </Card>
       {a && b && <Result a={a} b={b} all={all} q={q} label={label} />}
     </>
